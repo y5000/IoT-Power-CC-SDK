@@ -111,7 +111,7 @@ class MonitorApp:
         footer.pack(fill="x")
         tk.Label(footer, text="每包 800 点；曲线按 10 kHz 推算时间，显示 10 ms 分桶均值及峰谷。",
                  bg=BG, fg=MUTED, font=("Microsoft YaHei UI", 9)).pack(anchor="w")
-        tk.Label(footer, text="电流按 DLL 返回值为 A 换算；功率逐点按 U × I 计算，单位和精度待实物校准。",
+        tk.Label(footer, text="当前 CC 的 DLL 电流原值按 mA 处理；功率逐点按 V × A 计算，绝对精度待校准。",
                  bg=BG, fg=MUTED, font=("Microsoft YaHei UI", 9)).pack(anchor="w")
 
     @staticmethod

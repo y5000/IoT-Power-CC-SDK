@@ -74,7 +74,9 @@ internal sealed class Device : IDisposable
 
     public byte ParseNext() => parse();
     public uint PacketId() => getPacketId();
-    public (double Voltage, double Current) Sample(int index) => (getVoltage(index), getCurrent(index));
+    // On the tested CC, the DLL current number matches the official client's mA reading.
+    // Keep the rest of the sample in SI base units: volts, amperes and watts.
+    public (double Voltage, double Current) Sample(int index) => (getVoltage(index), getCurrent(index) / 1000.0);
 
     public void Close()
     {

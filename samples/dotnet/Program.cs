@@ -152,10 +152,14 @@ internal sealed class UnitScale
 {
     private readonly string[] labels;
     private readonly double[] factors = [1e-9, 1e-6, 1e-3, 1, 1e3, 1e6];
-    private int index = 3;
+    private int index;
 
-    public UnitScale(string symbol) => labels = ["n" + symbol, "µ" + symbol, "m" + symbol,
-        symbol, "k" + symbol, "M" + symbol];
+    public UnitScale(string symbol, int initialIndex = 3)
+    {
+        index = initialIndex;
+        labels = ["n" + symbol, "µ" + symbol, "m" + symbol,
+            symbol, "k" + symbol, "M" + symbol];
+    }
 
     public void Update(double value)
     {
@@ -185,7 +189,7 @@ internal sealed class MainForm : Form
     private readonly Label status = new() { AutoSize = false, Width = 210, Height = 44 };
     private readonly Label counters = new() { AutoSize = false, Width = 210, Height = 50 };
     private readonly Plot plot = new() { Dock = DockStyle.Fill };
-    private readonly UnitScale voltageUnit = new("V"), currentUnit = new("A"), powerUnit = new("W");
+    private readonly UnitScale voltageUnit = new("V"), currentUnit = new("A", 2), powerUnit = new("W");
     private bool closing;
 
     private static Label NewValueLabel() => new()
@@ -227,7 +231,7 @@ internal sealed class MainForm : Form
         left.Controls.Add(status);
         left.Controls.Add(counters);
         left.Controls.Add(new Label { Width = 210, Height = 80,
-            Text = "单位按 980 / 1200 滞回自动切换。电流和功率单位按 DLL 返回值为 A 的假设显示，尚未校准。" });
+            Text = "单位按 980 / 1200 滞回自动换算。当前设备的电流原值按 mA 处理；功率由每个采样点的 V × A 计算。" });
 
         refresh.Click += (_, _) => RefreshDevices();
         connect.Click += (_, _) =>

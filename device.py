@@ -106,7 +106,9 @@ class IoTPowerDevice:
             powers: list[float] = []
             for index in range(start, start + BUCKET_SIZE):
                 voltage = float(self._dll.iot_get_voltage(index))
-                current = float(self._dll.iot_get_current(index))
+                # The tested CC's DLL number matches the official client's mA reading.
+                # Normalize internally to A so voltage * current yields W.
+                current = float(self._dll.iot_get_current(index)) / 1000.0
                 if not math.isfinite(voltage) or not math.isfinite(current):
                     raise DeviceError(f"第 {packet_id} 包的采样值不是有限数")
                 power = voltage * current
