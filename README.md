@@ -45,6 +45,7 @@ python app.py
 
 - [实验记录](docs/实验记录.md)：来源核对、USB 连接、800 点、10 秒与 60 秒采集结果及证据边界。
 - [接口与兼容性](docs/接口与兼容性.md)：已观察到的 API、版本差异和 LuatPower 限制。
+- [ResourceMonitor WinUSB 通信研究](references/ResourceMonitor-USB-Protocol.md)：第三方源码中的枚举、端点查询及 64 字节发送帧，与本机 DLL 实测分开记录。
 - [后续待办](TODO.md)：尚需复测和核实的项目。
 
 ## Git 与分发边界

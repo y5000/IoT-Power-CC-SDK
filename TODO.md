@@ -9,3 +9,4 @@
 5. **研究 LuatPower 3.0.5/3.0.6**：若许可允许，分别提取或取得独立 `iot_parser.dll`，记录来源、SHA256、文件版本和导出表，再做 ABI 与设备实测比较；现有 EXE 中的字符串只能当线索。
 6. **验证录制工具和文件格式**：用真实设备测试 `iot_recoder` 输出，并核对随包 `iotpl格式说明.md` 中的 `.iotpl3`、`.iotpl`、`.iotps` 说明与实际文件；不要将其混同于实时 DLL API。
 7. **核对第三方分发许可**：在计划设置远端、公开仓库或纳入任何 DLL/EXE 前，确认来源和再分发权，并审查拟提交文件。现有二进制默认只留本机，不进入 Git 历史。
+8. **研究不依赖 DLL 的 Bulk IN 读取**：参考 [ResourceMonitor WinUSB 源码研究](references/ResourceMonitor-USB-Protocol.md) 先确认本机端点与描述符，再设计只读原始帧采集、帧边界和 800 点解码对照实验；未知初始化与 `F0` 发送帧不得视为已验证的采样协议。
