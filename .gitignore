@@ -1,0 +1,15 @@
+# Local third-party release packages. Keep them on disk, outside Git history.
+/IOTPower2.1.2.1/
+/IOTPower3.0.0.0/
+/LuatPower3.0.5.0/
+/LuatPower3.0.6.0/
+
+# Guard against accidentally adding new vendor binaries or captures.
+*.dll
+*.exe
+*.msi
+*.zip
+*.7z
+*.iotpl
+*.iotpl3
+*.iotps

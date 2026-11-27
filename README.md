@@ -1,0 +1,36 @@
+# IoT Power CC / iot_parser.dll 研究记录
+
+更新日期：2026-11-28。本文档汇总前次会话中的实机截图与本机文件复核结果。研究对象是用户现有的 `E:\Downloads\Programs\IoTPowerSDK`，未把第三方程序当作本项目源代码。
+
+## 当前结论
+
+- 已从 IOTPower 3.0.0.0 客户端获得 `iot_parser.dll`，位置为 `E:\Downloads\Programs\IoTPowerSDK\IOTPower3.0.0.0\iot_parser.dll`，SHA256 为 `B8FEEF285C137529EDBEE899D753F9BFB565DAF2343718EB48DBF018E256E562`。该 DLL 的完整 1,006,592 字节在同目录 `IOTPower3.0.0.0.exe` 中从十进制偏移 `4,185,768` 开始逐字节匹配；这直接支持“从该客户端提取”的来源结论。DLL 自身没有可读取的 Windows 文件版本字段，`3.0.0.0` 指客户端版本。
+- 前次会话实机测试中，DLL 成功枚举 USB 设备、打开连接、初始化并读取数据。一次读取了 800 个电压点和 800 个电流点。10 秒测试无断连；60 秒测试对已收到的包 ID 检查后，缺号、重复、倒序与断连均为 0。详见 [实验记录](docs/实验记录.md)。
+- IOTPower 2.1.2.1 的 `iot_parser.dll` 与 3.0.0.0 不同：文件大小、SHA256、导出函数数量及名称均有差异。已有测试只证明 3.0.0.0 DLL 在当时的设备上可用，不能据此认定 2.1.2.1 可直接替换。
+- LuatPower 3.0.5.0 和 3.0.6.0 目录目前只有客户端 EXE、录制工具 EXE 和随包格式说明，没有独立的 `iot_parser.dll`。客户端中能搜到相关名称，但尚未得到可比较的 DLL，也未验证与 IOTPower 3.0.0.0 的 ABI 兼容。
+
+## 本机文件与校验值
+
+下表 SHA256 在 2026-11-28 对现有文件重新计算。路径均相对本目录。
+
+| 文件 | 字节数 | SHA256 |
+| --- | ---: | --- |
+| `IOTPower3.0.0.0/iot_parser.dll` | 1,006,592 | `B8FEEF285C137529EDBEE899D753F9BFB565DAF2343718EB48DBF018E256E562` |
+| `IOTPower3.0.0.0/IOTPower3.0.0.0.exe` | 13,908,480 | `2A6F9564C0370D85F581EC14913C32721AE1392D60F74999E8404D47AAB23EC7` |
+| `IOTPower2.1.2.1/iot_parser.dll` | 942,080 | `79365360FCF7FCB7BE4CA9EC1BD1AEC4C9CF5FCD9689DE1613A1F6FF16F53C1B` |
+| `IOTPower2.1.2.1/IOTPower2.1.2.1.exe` | 12,163,072 | `A3133C159BBE6BED595AC84D66C8B76D3B909DBDB99384F11348E8742E5FBCD5` |
+| `LuatPower3.0.5.0/LuatPower.exe` | 96,233,808 | `22E32FEF85E42DC3FAAE3B80116CE86BED042EAF0FD2331FDE6A6822D84A6219` |
+| `LuatPower3.0.6.0/LuatPower.exe` | 96,233,879 | `CB5678A44F0451BB20B12AB908C01E49BAA168F600D94269E878BB7F996629BE` |
+| 两版 `LuatPower*/iot_recoder-win-x64.exe` | 各 1,286,144 | `95F887D2C7F58E1D4DFDD63CB78ECC3FE58E85E50B2748BDB0BC56ECEE1E5A9E` |
+
+两版 LuatPower 目录还各有一份 `iotpl格式说明.md`。这些都是用户已有文件，本次没有修改或删除。
+
+## 文档索引
+
+- [实验记录](docs/实验记录.md)：来源核对、USB 连接、800 点、10 秒与 60 秒采集结果及证据边界。
+- [接口与兼容性](docs/接口与兼容性.md)：已观察到的 API、版本差异和 LuatPower 限制。
+- [后续待办](TODO.md)：尚需复测和核实的项目。
+
+## Git 与分发边界
+
+本仓库的首次提交只保存研究文档和 `.gitignore`。现有版本目录及今后新增的 DLL、EXE、安装包、采样数据默认忽略，但文件继续留在本机原位置。是否有权再分发第三方程序尚未确认；增加远端或发布二进制前，需先核对授权和拟公开内容。本次只建本地 Git 提交，不推送远端。
