@@ -2,15 +2,13 @@
 #define _UNICODE
 #define NOMINMAX
 #include <windows.h>
-#include <bcrypt.h>
+#include "winusb_device.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <deque>
-#include <filesystem>
-#include <fstream>
 #include <iomanip>
 #include <limits>
 #include <mutex>
@@ -20,11 +18,9 @@
 #include <thread>
 #include <vector>
 
-namespace fs = std::filesystem;
 namespace {
 
 constexpr wchar_t kClassName[] = L"IoTPowerCppSampleWindow";
-constexpr wchar_t kExpectedHash[] = L"B8FEEF285C137529EDBEE899D753F9BFB565DAF2343718EB48DBF018E256E562";
 constexpr int kDevice = 101, kRefresh = 102, kConnect = 103, kDisconnect = 104, kWindow = 105;
 constexpr int kSidebar = 260;
 constexpr COLORREF kBlue = RGB(0, 105, 170), kGreen = RGB(0, 145, 95);
@@ -36,143 +32,6 @@ std::wstring Widen(const std::string& text) {
     MultiByteToWideChar(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()), result.data(), len);
     return result;
 }
-
-std::string NarrowAscii(const std::wstring& text) {
-    std::string result;
-    result.reserve(text.size());
-    for (wchar_t ch : text) {
-        if (ch == 0 || ch > 127) throw std::runtime_error("Device ID is not ASCII");
-        result.push_back(static_cast<char>(ch));
-    }
-    return result;
-}
-
-std::wstring Sha256(const fs::path& path) {
-    BCRYPT_ALG_HANDLE algorithm = nullptr;
-    BCRYPT_HASH_HANDLE hash = nullptr;
-    std::vector<BYTE> object, digest;
-    auto cleanup = [&] {
-        if (hash) BCryptDestroyHash(hash);
-        if (algorithm) BCryptCloseAlgorithmProvider(algorithm, 0);
-    };
-    try {
-        if (BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) < 0)
-            throw std::runtime_error("SHA256 provider unavailable");
-        DWORD objectLength = 0, digestLength = 0, read = 0;
-        if (BCryptGetProperty(algorithm, BCRYPT_OBJECT_LENGTH, reinterpret_cast<PUCHAR>(&objectLength),
-                sizeof(objectLength), &read, 0) < 0 ||
-            BCryptGetProperty(algorithm, BCRYPT_HASH_LENGTH, reinterpret_cast<PUCHAR>(&digestLength),
-                sizeof(digestLength), &read, 0) < 0)
-            throw std::runtime_error("SHA256 properties unavailable");
-        object.resize(objectLength);
-        digest.resize(digestLength);
-        if (BCryptCreateHash(algorithm, &hash, object.data(), objectLength, nullptr, 0, 0) < 0)
-            throw std::runtime_error("SHA256 initialization failed");
-        std::ifstream file(path, std::ios::binary);
-        if (!file) throw std::runtime_error("Cannot read iot_parser.dll");
-        std::array<char, 65536> buffer{};
-        while (file.read(buffer.data(), buffer.size()) || file.gcount() > 0) {
-            if (BCryptHashData(hash, reinterpret_cast<PUCHAR>(buffer.data()),
-                    static_cast<ULONG>(file.gcount()), 0) < 0)
-                throw std::runtime_error("SHA256 update failed");
-        }
-        if (file.bad() || BCryptFinishHash(hash, digest.data(), digestLength, 0) < 0)
-            throw std::runtime_error("SHA256 file read failed");
-        std::wostringstream out;
-        out << std::uppercase << std::hex << std::setfill(L'0');
-        for (BYTE byte : digest) out << std::setw(2) << static_cast<int>(byte);
-        cleanup();
-        return out.str();
-    } catch (...) { cleanup(); throw; }
-}
-
-fs::path FindDll() {
-    wchar_t exe[MAX_PATH]{};
-    if (!GetModuleFileNameW(nullptr, exe, MAX_PATH)) throw std::runtime_error("Cannot locate executable");
-    for (fs::path dir : {fs::current_path(), fs::path(exe).parent_path()}) {
-        while (!dir.empty()) {
-            fs::path candidate = dir / L"IOTPower3.0.0.0" / L"iot_parser.dll";
-            if (fs::exists(candidate)) return fs::absolute(candidate);
-            fs::path parent = dir.parent_path();
-            if (parent == dir) break;
-            dir = parent;
-        }
-    }
-    throw std::runtime_error("IOTPower3.0.0.0/iot_parser.dll not found under project root");
-}
-
-class Device {
-    using List = const char* (*)();
-    using Open = uint8_t (*)(const char*, size_t);
-    using Initial = void (*)();
-    using Parse = uint8_t (*)();
-    using Sample = double (*)(int32_t);
-    using PackId = uint32_t (*)();
-    using Close = void (*)();
-    HMODULE library_ = nullptr;
-    List list_ = nullptr;
-    Open open_ = nullptr;
-    Initial initial_ = nullptr;
-    Parse parse_ = nullptr;
-    Sample voltage_ = nullptr, current_ = nullptr;
-    PackId packId_ = nullptr;
-    Close close_ = nullptr;
-    bool opened_ = false;
-
-    template<class T> T Bind(const char* name) {
-        auto symbol = GetProcAddress(library_, name);
-        if (!symbol) throw std::runtime_error(std::string("DLL export missing: ") + name);
-        return reinterpret_cast<T>(symbol);
-    }
-public:
-    Device() {
-        fs::path path = FindDll();
-        if (Sha256(path) != kExpectedHash) throw std::runtime_error("iot_parser.dll SHA256 mismatch");
-        library_ = LoadLibraryExW(path.c_str(), nullptr,
-            LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
-        if (!library_) throw std::runtime_error("Cannot load verified iot_parser.dll");
-        try {
-            list_ = Bind<List>("iot_usb_get_devices");
-            open_ = Bind<Open>("iot_uart_open_usb");
-            initial_ = Bind<Initial>("iot_uart_send_initial");
-            parse_ = Bind<Parse>("iot_parse");
-            voltage_ = Bind<Sample>("iot_get_voltage");
-            current_ = Bind<Sample>("iot_get_current");
-            packId_ = Bind<PackId>("iot_get_pack_id");
-            close_ = Bind<Close>("iot_uart_request_close");
-        } catch (...) { FreeLibrary(library_); throw; }
-    }
-    ~Device() { if (opened_) CloseConnection(); if (library_) FreeLibrary(library_); }
-    Device(const Device&) = delete;
-    Device& operator=(const Device&) = delete;
-
-    std::vector<std::wstring> Devices() {
-        const char* source = list_();
-        std::vector<std::wstring> result;
-        if (!source) return result;
-        std::stringstream input(source);
-        std::string part;
-        while (std::getline(input, part, ',')) {
-            auto first = part.find_first_not_of(" \t\r\n");
-            auto last = part.find_last_not_of(" \t\r\n");
-            if (first != std::string::npos) result.push_back(Widen(part.substr(first, last - first + 1)));
-        }
-        // The 3.0.0.0 DLL does not export a matching function to free source.
-        return result;
-    }
-    void OpenConnection(const std::wstring& id) {
-        std::string ascii = NarrowAscii(id);
-        if (ascii.empty() || open_(ascii.data(), ascii.size()) != 1)
-            throw std::runtime_error("USB open failed");
-        opened_ = true;
-        initial_();
-    }
-    uint8_t ParseNext() { return parse_(); }
-    uint32_t PacketId() { return packId_(); }
-    double Voltage(int index) { return voltage_(index); }
-    double Current(int index) { return current_(index) / 1000.0; } // Tested CC DLL value is mA.
-    void CloseConnection() { if (opened_) { close_(); opened_ = false; } }
-};
 
 struct Bucket {
     double seconds, voltage, voltageMin, voltageMax, current, currentMin, currentMax;
@@ -230,7 +89,7 @@ private:
             SetStatus(L"正在采集 " + id);
             while (!stop_.load()) {
                 uint8_t result = device_.ParseNext();
-                if (result == 255) throw std::runtime_error("Device disconnected (iot_parse=255)");
+                if (result == 255) throw std::runtime_error("WinUSB device disconnected or read failed");
                 if (result != 1) { Sleep(2); continue; }
                 uint32_t packetId = device_.PacketId();
                 uint64_t gap = 0;
@@ -591,7 +450,21 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int) {
     std::wstring command = GetCommandLineW();
     bool selfTest = command.find(L"--self-test") != std::wstring::npos;
     bool uiSelfTest = command.find(L"--ui-self-test") != std::wstring::npos;
+    bool deviceSelfTest = command.find(L"--device-self-test") != std::wstring::npos;
     try {
+        if (deviceSelfTest) {
+            Sampler sampler;
+            auto devices = sampler.Devices();
+            if (devices.empty()) return 5;
+            sampler.Start(devices.front());
+            Sleep(2500);
+            Snapshot result = sampler.Read();
+            sampler.Stop();
+            return result.packets >= 20 && result.missing == 0 &&
+                result.duplicate == 0 && result.reverse == 0 &&
+                std::isfinite(result.voltage) && std::isfinite(result.current) &&
+                result.voltage > 0 && result.current > 0 ? 0 : 6;
+        }
         if (selfTest) {
             Device device;
             UnitScale current(L"A", 2);

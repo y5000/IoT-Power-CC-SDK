@@ -2,6 +2,8 @@
 
 记录日期：2026-11-28。本文是对第三方源码的静态阅读，不是本机直接 USB 协议实测。没有编译或运行 ResourceMonitor，没有向 CC 发送数据，也没有修改驱动、固件、输出状态或现有 `iot_parser.dll`。
 
+后续独立开展的本机直接 WinUSB 实验见 [CC 采样协议与 C++ 实现](CC-Direct-WinUSB.md)；该结果不来自 ResourceMonitor 的采样代码。
+
 ## 来源与许可
 
 - 项目：[PandaAdap/iot-power-cc-ResourceMonitor](https://github.com/PandaAdap/iot-power-cc-ResourceMonitor)，本次阅读固定在提交 [`f200391553a9d524666c9fb40f9f31603a956ad1`](https://github.com/PandaAdap/iot-power-cc-ResourceMonitor/tree/f200391553a9d524666c9fb40f9f31603a956ad1)。其 README 描述的用途是把 IoT Power CC 用作电脑资源仪表。
