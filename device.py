@@ -56,6 +56,7 @@ class IoTPowerDevice:
             raise DeviceError(f"无法加载 DLL：{exc}") from exc
 
         self._bind("iot_usb_get_devices", [], ctypes.c_void_p)
+        self._bind("free_s", [ctypes.c_void_p], None)
         self._bind("iot_uart_open_usb", [ctypes.c_char_p, ctypes.c_size_t], ctypes.c_uint8)
         self._bind("iot_uart_send_initial", [], None)
         self._bind("iot_parse", [], ctypes.c_uint8)
@@ -71,12 +72,13 @@ class IoTPowerDevice:
         function.restype = result
 
     def list_usb_devices(self) -> list[str]:
-        # This DLL does not export the old free_s function. Enumerate only on
-        # user request; do not attempt to free a pointer with another allocator.
         pointer = self._dll.iot_usb_get_devices()
         if not pointer:
             return []
-        raw = ctypes.string_at(pointer).decode("ascii", errors="replace")
+        try:
+            raw = ctypes.string_at(pointer).decode("ascii", errors="replace")
+        finally:
+            self._dll.free_s(pointer)
         return [name.strip() for name in raw.split(",") if name.strip()]
 
     def open_usb(self, device_id: str) -> None:
