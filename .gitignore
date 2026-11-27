@@ -13,3 +13,9 @@
 *.iotpl
 *.iotpl3
 *.iotps
+
+# Python local state.
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
