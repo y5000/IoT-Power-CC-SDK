@@ -23,3 +23,6 @@ __pycache__/
 # Local .NET build outputs.
 /samples/dotnet/bin/
 /samples/dotnet/obj/
+
+# Local C++ build outputs.
+/samples/cpp/build/
