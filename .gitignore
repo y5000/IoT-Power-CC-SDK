@@ -19,3 +19,7 @@ __pycache__/
 *.py[cod]
 .venv/
 .pytest_cache/
+
+# Local .NET build outputs.
+/samples/dotnet/bin/
+/samples/dotnet/obj/
