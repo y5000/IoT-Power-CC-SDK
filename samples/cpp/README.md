@@ -1,4 +1,17 @@
-# C++ x64 环境（样例待开发）
+# C++ x64 桌面样例
+
+双击项目根目录的 `start-cpp-sample.bat`，脚本会使用本机已部署的 Clang + CMake + Ninja 构建并启动 Win32 桌面样例。生成文件在 `samples/cpp/build`，已被 Git 忽略。也可在当前 PowerShell 会话先执行环境脚本，再用 CMake 单独构建。
+
+## 对比范围
+
+- 沿用已验证的 `IOTPower3.0.0.0/iot_parser.dll` 导出函数和 SHA256；启动时校验 DLL，不修改或提交第三方 DLL。
+- USB 设备枚举、连接、断开；后台读取每包 800 点，按 100 点一桶保留均值和峰谷。10、30、60 秒窗口；电压和电流同图、独立刻度，功率仅显示数值。
+- 电流 DLL 原值在当前设备上按 mA 解释，内部换成 A 后逐点计算功率 W。三项读数分别按 980 / 1200 阈值自动切换前缀。
+- 界面每 100 ms 从后台采样线程取快照，用 GDI 双缓冲绘图，并按屏幕列聚合曲线。用于与 Python、.NET 对照拖动流畅度；没有输出设置和 `0xF0` 指令发送功能。
+
+已通过 x64 编译、DLL 校验/加载检查和不连接设备的界面启动/退出检查；**尚未实测 C++ 样例的设备连接、连续采样和拖动流畅度**。后续请在相同设备、负载、时间窗口和窗口大小下比较，记录主观体验或帧率。当前 C++ 版本是独立实现，不能仅凭 .NET / Python 已有结果推断它的采样稳定性。
+
+## 已部署的本机工具
 
 本机 Windows PowerShell 会话中执行一行：
 
@@ -14,6 +27,6 @@
 | CMake | 4.5.1 | `D:\DevTools\cmake-4.5.1-windows-x86_64` |
 | Ninja | 1.13.2 | `D:\DevTools\ninja-1.13.2` |
 
-安装包来自各项目官方 GitHub Release，解压前用发布资产的 SHA256 校验。Clang 可编译包含 `windows.h`、`winusb.h` 的 x64 程序；已通过 Clang 直接编译、CMake + Ninja 构建和本机运行测试。默认动态链接的 C++ 程序运行时需要工具链 `bin` 在 `PATH` 中；测试程序采用 `-static` 链接后可独立运行。上述测试程序未连接 IoT Power CC，也未加载 `iot_parser.dll`。
+安装包来自各项目官方 GitHub Release，解压前用发布资产的 SHA256 校验。Clang 可编译包含 `windows.h`、`winusb.h` 的 x64 程序；环境部署时的独立最小程序通过了 Clang 直接编译、CMake + Ninja 构建和本机运行检查。默认动态链接的 C++ 程序运行时需要工具链 `bin` 在 `PATH` 中；本样例使用 `-static` 链接。样例的 `--self-test` 仅校验并加载 DLL、检查单位换算，不连接设备；`--ui-self-test` 只检查无设备连接时的窗口启动与退出。
 
-曾尝试安装微软 Visual Studio 2022 C++ Build Tools，但系统策略禁止其依赖的 MSI 包（安装器返回 `1625`，整体返回 `1603`），因此当前测试环境是 LLVM-MinGW，不是 MSVC。下一阶段的 C++ 界面样例需单独实现并与 Python、.NET 在相同条件下比较。
+曾尝试安装微软 Visual Studio 2022 C++ Build Tools，但系统策略禁止其依赖的 MSI 包（安装器返回 `1625`，整体返回 `1603`），因此当前测试环境是 LLVM-MinGW，不是 MSVC。
