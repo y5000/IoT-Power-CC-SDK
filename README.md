@@ -6,6 +6,8 @@
 
 `app.py` 是 Windows 桌面实时监测程序，使用 64 位 Python 3.10+ 自带的 Tkinter，无需安装第三方绘图库。它只加载本目录 `IOTPower3.0.0.0/iot_parser.dll`，启动时核对已验证的 SHA256；现有第三方 DLL 继续只保留在本机，不纳入 Git。
 
+在 Windows 中可双击 `start-iot-power-cc.bat` 启动；脚本会切换到项目目录并调用已安装的 Python。如果启动失败，窗口会保留错误信息。
+
 在 PowerShell 中进入本目录后，运行这一条命令：
 
 ```powershell
