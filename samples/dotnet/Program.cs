@@ -120,7 +120,7 @@ internal sealed class Sampler : IDisposable
                 lock (gate)
                 {
                     foreach (Bucket bucket in buckets) history.Enqueue(bucket);
-                    while (history.Count > 61000) history.Dequeue();
+                    while (history.Count > 6100) history.Dequeue();
                     voltage = voltageSum / 800;
                     current = currentSum / 800;
                     power = powerSum / 800;
