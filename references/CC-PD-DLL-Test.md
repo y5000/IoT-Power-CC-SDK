@@ -53,7 +53,7 @@
 | 请求 5 V | `iot_uart_send_set(200,0,5000,1)` 收到 `iot_parse=6` 回复；随后约 1.8 秒 23 包中，末 10 包首点电压中位数 `5.122 V`，范围 `5.067–5.171 V`。 |
 | 切换后与重新连接复查 | 结束前 `iot_get_pps_is_on=1`、`iot_get_pps_is_support=1`，`get_pps_voltage=5000`、`get_pps_current=200`；关闭并重新打开电脑侧 USB 连接后，查询仍返回 `is_on=1`、`is_support=1`、`voltage=5000`、`current=200`。 |
 
-**可确认：**在本次设备已报告 PPS 开启的条件下，原厂 DLL 能请求 9 V 与 5 V，并由 CC 自身采样看到相应的持续电压变化；最后停在约 5 V，重新连接电脑后查询仍报告 PPS 开启。**不能确认：**DLL 已读出充电器的两个固定 PD PDO 档位。当前导出的 PPS getter 提供开启/支持状态、范围和一组电压/电流值，没有独立的 5 V、9 V 档位列表；`3300–11000` 也不能被解释为这两个固定档位。按[合宙 FAQ](https://wiki.luatos.org/iotpower/cc/question.html)的说明，PC 端仅支持设置 PPS 数值，因此本轮电压切换也不能单凭读数证明走的是“固定 PD 档位切换”而不是 PPS 请求。空载电压精度和电流限制仍未用独立仪表、负载验证。
+**可确认：**在本次 CC 报告 PPS 可用的条件下，原厂 DLL 能请求 9 V 与 5 V，并由 CC 自身采样看到相应的持续电压变化；最后停在约 5 V，重新连接电脑后查询仍返回 `is_on=1`。**不能确认：**DLL 已读出充电器的两个固定 PD PDO 档位。当前导出的 PPS getter 提供状态、范围和一组电压/电流值，没有独立的 5 V、9 V 档位列表；`3300–11000` 也不能被解释为这两个固定档位。按[合宙 FAQ](https://wiki.luatos.org/iotpower/cc/question.html)的说明，PC 端仅支持设置 PPS 数值，因此本轮电压切换也不能单凭读数证明走的是“固定 PD 档位切换”而不是 PPS 请求。空载电压精度和电流限制仍未用独立仪表、负载验证。后续固定档位模式对照表明 `is_on=1` 不能单独判定当前模式是 PPS。
 
 ## PPS 中间设定：7 V / 0.5 A
 
@@ -82,3 +82,9 @@
 | `iot_get_pps_current` | `200` | 当前设定 0.2 A，**不是**范围 |
 
 `iot_get_pps_is_on=1`、`iot_get_pps_is_support=1`。打开 DLL 后但尚未收到 `iot_parse=8` 回复时，这些 PPS getter 读到的是零缓存，不能把它当成电源能力。返回的四个上下限与 CC 屏幕一致，可用于读取本次设备报告的 **PPS 可设范围**；它们不构成充电器全部固定 PD PDO 档位列表。
+
+### 手动切到固定档位模式后的对照
+
+用户确认已在 CC 屏幕重新切到固定档位。本轮没有发送任何设置请求，仅重新打开电脑侧 USB 连接并发送初始化、版本、PPS 查询；连续两次独立运行都收到 `iot_parse=8`，结果相同：`iot_get_pps_is_on=1`、`iot_get_pps_is_support=1`、`iot_get_pps_voltage=5000`、`iot_get_pps_current=200`、`iot_get_pps_min_voltage=3300`、`iot_get_pps_max_voltage=11000`、`iot_get_pps_min_current=100`、`iot_get_pps_max_current=2000`。
+
+**对比结论：**用户切换到固定档位后，这些 DLL 字段与前述 PPS 模式值**没有变化**。因此它们仍能读到本次电源/CC 报告的 PPS 范围，但不能用来识别当前屏幕选的是固定档位还是 PPS，也不能据此读出 5 V、9 V 固定 PDO 列表。`is_on=1` 在固定档位模式也出现；此前把它直接解释为“当前处于 PPS 模式”是不严谨的。未通过这些字段证明设备没有切换模式，也没有对固定档位发送设置命令。
