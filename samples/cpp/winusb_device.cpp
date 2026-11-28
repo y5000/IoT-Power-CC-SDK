@@ -107,6 +107,10 @@ void Device::OpenConnection(const std::wstring& id) {
             }
         }
         if (!bulkIn_ || !bulkOut_) throw std::runtime_error("Bulk IN/OUT endpoint missing");
+        ULONG readTimeoutMs = 500;
+        if (!WinUsb_SetPipePolicy(usb_, bulkIn_, PIPE_TRANSFER_TIMEOUT,
+            sizeof(readTimeoutMs), &readTimeoutMs))
+            throw std::runtime_error("WinUsb_SetPipePolicy timeout failed");
         SendStatusQuery();
     } catch (...) { CloseConnection(); throw; }
 }
@@ -116,6 +120,7 @@ void Device::CloseConnection() {
     if (file_ != INVALID_HANDLE_VALUE) { CloseHandle(file_); file_ = INVALID_HANDLE_VALUE; }
     bulkIn_ = bulkOut_ = 0;
     calibrated_ = false;
+    pps_ = {};
     pending_.clear();
 }
 
@@ -123,12 +128,38 @@ void Device::SendStatusQuery() {
     std::array<UCHAR, 64> query{};
     query[0] = 0x55; query[1] = 0xaa; query[2] = 0x40; query[3] = 0x04;
     query[62] = 0x0a; query[63] = 0x0d;
+    SendPacket(query);
+}
+
+void Device::QueryPps() {
+    std::array<UCHAR, 64> query{};
+    query[0] = 0x55; query[1] = 0xaa; query[2] = 0x40; query[3] = 0x08;
+    query[62] = 0x0a; query[63] = 0x0d;
+    SendPacket(query);
+}
+
+void Device::SetPps(std::uint16_t voltageMv, std::uint16_t currentMa) {
+    // CC class 4 branch of IOTPower 3.0.0.0: on, voltage and current
+    // as adjacent little-endian uint16 values. Never send on=0.
+    std::array<UCHAR, 64> query{};
+    query[0] = 0x55; query[1] = 0xaa; query[2] = 0x40; query[3] = 0x06;
+    query[4] = 1;
+    query[5] = static_cast<UCHAR>(voltageMv & 0xff);
+    query[6] = static_cast<UCHAR>(voltageMv >> 8);
+    query[7] = static_cast<UCHAR>(currentMa & 0xff);
+    query[8] = static_cast<UCHAR>(currentMa >> 8);
+    query[62] = 0x0a; query[63] = 0x0d;
+    SendPacket(query);
+}
+
+void Device::SendPacket(const std::array<UCHAR, 64>& query) {
+    auto bytes = query;
     OVERLAPPED pending{};
     pending.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     if (!pending.hEvent) throw std::runtime_error("CreateEvent failed");
     ULONG transferred = 0;
-    BOOL done = WinUsb_WritePipe(usb_, bulkOut_, query.data(),
-        static_cast<ULONG>(query.size()), &transferred, &pending);
+    BOOL done = WinUsb_WritePipe(usb_, bulkOut_, bytes.data(),
+        static_cast<ULONG>(bytes.size()), &transferred, &pending);
     DWORD error = done ? ERROR_SUCCESS : GetLastError();
     if (!done && error == ERROR_IO_PENDING) {
         DWORD wait = WaitForSingleObject(pending.hEvent, 1000);
@@ -137,13 +168,13 @@ void Device::SendStatusQuery() {
             CancelIoEx(file_, &pending);
             WinUsb_GetOverlappedResult(usb_, &pending, &transferred, TRUE);
             CloseHandle(pending.hEvent);
-            throw std::runtime_error("Status query timeout");
+            throw std::runtime_error("USB command timeout");
         }
         error = done ? ERROR_SUCCESS : GetLastError();
     }
     CloseHandle(pending.hEvent);
     if (!done || transferred != query.size())
-        throw std::runtime_error("Status query error=" + std::to_string(error));
+        throw std::runtime_error("USB command error=" + std::to_string(error));
 }
 
 bool Device::Receive() {
@@ -156,9 +187,10 @@ bool Device::Receive() {
         static_cast<ULONG>(bytes.size()), &transferred, &pending);
     DWORD error = done ? ERROR_SUCCESS : GetLastError();
     if (!done && error == ERROR_IO_PENDING) {
-        DWORD wait = WaitForSingleObject(pending.hEvent, 250);
+        DWORD wait = WaitForSingleObject(pending.hEvent, 1000);
         if (wait == WAIT_OBJECT_0) done = WinUsb_GetOverlappedResult(usb_, &pending, &transferred, FALSE);
         else {
+            WinUsb_AbortPipe(usb_, bulkIn_);
             CancelIoEx(file_, &pending);
             WinUsb_GetOverlappedResult(usb_, &pending, &transferred, TRUE);
             CloseHandle(pending.hEvent);
@@ -168,12 +200,15 @@ bool Device::Receive() {
         error = done ? ERROR_SUCCESS : GetLastError();
     }
     CloseHandle(pending.hEvent);
-    if (!done) throw std::runtime_error("WinUsb_ReadPipe error=" + std::to_string(error));
+    if (!done) {
+        if (error == ERROR_SEM_TIMEOUT || error == ERROR_TIMEOUT) return false;
+        throw std::runtime_error("WinUsb_ReadPipe error=" + std::to_string(error));
+    }
     if (transferred) pending_.insert(pending_.end(), bytes.begin(), bytes.begin() + transferred);
     return transferred != 0;
 }
 
-bool Device::ConsumeFrame() {
+std::uint8_t Device::ConsumeFrame() {
     constexpr std::array<std::uint8_t, 2> markerBytes{0xaa, 0x55};
     while (pending_.size() >= 4) {
         auto marker = std::search(pending_.begin(), pending_.end(),
@@ -183,14 +218,14 @@ bool Device::ConsumeFrame() {
                 const bool lastAa = pending_.back() == 0xaa;
                 pending_.clear();
                 if (lastAa) pending_.push_back(0xaa);
-                return false;
+                return 0;
             }
             pending_.erase(pending_.begin(), marker);
-            if (pending_.size() < 4) return false;
+            if (pending_.size() < 4) return 0;
         }
         std::uint16_t size = Read16(pending_.data() + 2);
         if (size < 8 || size > 4096) { pending_.erase(pending_.begin()); continue; }
-        if (pending_.size() < size) return false;
+        if (pending_.size() < size) return 0;
         if (pending_[size - 2] != 0x0a || pending_[size - 1] != 0x0d) {
             pending_.erase(pending_.begin()); continue;
         }
@@ -202,6 +237,24 @@ bool Device::ConsumeFrame() {
                 calibration_[4] <= 0 || calibration_[6] <= 0)
                 throw std::runtime_error("Invalid calibration slope");
             calibrated_ = true;
+            pending_.erase(pending_.begin(), pending_.begin() + size);
+            return 4;
+        }
+        if (size == 64 && pending_[4] == 0x08 && pending_[5] == 0x04) {
+            pps_.on = pending_[6] != 0;
+            pps_.supported = pending_[7] != 0;
+            pps_.voltageMv = Read16(pending_.data() + 8);
+            pps_.currentMa = Read16(pending_.data() + 10);
+            pps_.minVoltageMv = Read16(pending_.data() + 12);
+            pps_.maxVoltageMv = Read16(pending_.data() + 14);
+            pps_.minCurrentMa = Read16(pending_.data() + 16);
+            pps_.maxCurrentMa = Read16(pending_.data() + 18);
+            pending_.erase(pending_.begin(), pending_.begin() + size);
+            return 8;
+        }
+        if (size == 64 && pending_[4] == 0x06 && pending_[5] == 0x04) {
+            pending_.erase(pending_.begin(), pending_.begin() + size);
+            return 6;
         }
         if (size == 3212 && pending_[4] == 0x01 && pending_[5] == 0x04 && calibrated_) {
             for (int index = 0; index < 800; ++index) {
@@ -223,20 +276,24 @@ bool Device::ConsumeFrame() {
             }
             packetId_ = Read32(pending_.data() + 3206);
             pending_.erase(pending_.begin(), pending_.begin() + size);
-            return true;
+            return 1;
         }
         pending_.erase(pending_.begin(), pending_.begin() + size);
     }
-    return false;
+    return 0;
 }
 
 std::uint8_t Device::ParseNext() {
     if (!usb_) return 255;
     try {
-        for (;;) {
-            if (ConsumeFrame()) return 1;
+        // Return to the caller regularly so its stop flag remains responsive
+        // even if a continuous stream contains no recognized frame.
+        for (int reads = 0; reads < 8; ++reads) {
+            std::uint8_t frame = ConsumeFrame();
+            if (frame) return frame;
             if (!Receive()) return 0;
         }
+        return 0;
     } catch (...) {
         CloseConnection();
         return 255;

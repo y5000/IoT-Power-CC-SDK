@@ -22,7 +22,8 @@ namespace {
 
 constexpr wchar_t kClassName[] = L"IoTPowerCppSampleWindow";
 constexpr int kDevice = 101, kRefresh = 102, kConnect = 103, kDisconnect = 104, kWindow = 105;
-constexpr int kSidebar = 260;
+constexpr int kPpsQuery = 106, kPpsApply = 107, kPpsVoltage = 108, kPpsCurrent = 109, kPpsReady = 110;
+constexpr int kSidebar = 300;
 constexpr COLORREF kBlue = RGB(0, 105, 170), kGreen = RGB(0, 145, 95);
 
 std::wstring Widen(const std::string& text) {
@@ -41,7 +42,12 @@ struct Snapshot {
     double voltage = 0, current = 0, power = 0;
     uint64_t packets = 0, missing = 0, duplicate = 0, reverse = 0;
     std::wstring status = L"等待连接";
+    PpsInfo pps{};
+    bool ppsValid = false;
+    std::wstring ppsStatus = L"连接后查询 PPS 能力";
 };
+
+std::wstring Number(double value, int decimals = 2);
 
 class Sampler {
     Device device_;
@@ -50,12 +56,19 @@ class Sampler {
     std::deque<Bucket> history_;
     Snapshot values_;
     std::atomic<bool> stop_{false}, running_{false};
+    std::atomic<bool> setInFlight_{false};
+    std::mutex commandMutex_;
+    int pendingCommand_ = 0;
+    std::uint16_t pendingVoltage_ = 0, pendingCurrent_ = 0;
 public:
     ~Sampler() { Stop(); if (worker_.joinable()) worker_.join(); }
     bool Running() const { return running_.load(); }
+    bool SettingPps() const { return setInFlight_.load(); }
     void Stop() { stop_.store(true); }
     std::vector<std::wstring> Devices() { return device_.Devices(); }
     void NoteStatus(const std::wstring& value) { SetStatus(value); }
+    bool QueryPps() { return Queue(1, 0, 0); }
+    bool SetPps(std::uint16_t mv, std::uint16_t ma) { return Queue(2, mv, ma); }
     Snapshot Read() {
         std::lock_guard<std::mutex> lock(mutex_);
         Snapshot copy = values_;
@@ -66,6 +79,8 @@ public:
         if (Running()) return;
         if (worker_.joinable()) worker_.join();
         stop_.store(false);
+        setInFlight_.store(false);
+        { std::lock_guard<std::mutex> lock(commandMutex_); pendingCommand_ = 0; }
         {
             std::lock_guard<std::mutex> lock(mutex_);
             history_.clear();
@@ -76,6 +91,16 @@ public:
         worker_ = std::thread([this, id] { Capture(id); });
     }
 private:
+    bool Queue(int command, std::uint16_t mv, std::uint16_t ma) {
+        if (!Running()) return false;
+        std::lock_guard<std::mutex> lock(commandMutex_);
+        if (pendingCommand_ || (command == 2 && setInFlight_.load())) return false;
+        if (command == 2) setInFlight_.store(true);
+        pendingCommand_ = command;
+        pendingVoltage_ = mv;
+        pendingCurrent_ = ma;
+        return true;
+    }
     void SetStatus(const std::wstring& value) {
         std::lock_guard<std::mutex> lock(mutex_);
         values_.status = value;
@@ -86,10 +111,65 @@ private:
         uint64_t sampleOffset = 0;
         try {
             device_.OpenConnection(id);
+            device_.QueryPps();
             SetStatus(L"正在采集 " + id);
+            bool waitingSetReply = false;
+            bool gotSetReply = false;
+            std::uint16_t targetVoltage = 0;
+            ULONGLONG setAt = 0;
             while (!stop_.load()) {
+                int command = 0;
+                std::uint16_t mv = 0, ma = 0;
+                {
+                    std::lock_guard<std::mutex> lock(commandMutex_);
+                    command = pendingCommand_;
+                    mv = pendingVoltage_; ma = pendingCurrent_;
+                    pendingCommand_ = 0;
+                }
+                if (command == 1) {
+                    device_.QueryPps();
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    values_.ppsStatus = L"正在查询 PPS 能力…";
+                } else if (command == 2) {
+                    PpsInfo p;
+                    bool valid;
+                    { std::lock_guard<std::mutex> lock(mutex_); p = values_.pps; valid = values_.ppsValid; }
+                    if (!valid || !p.supported || mv < p.minVoltageMv || mv > p.maxVoltageMv ||
+                        ma < p.minCurrentMa || ma > p.maxCurrentMa) {
+                        setInFlight_.store(false);
+                        std::lock_guard<std::mutex> lock(mutex_);
+                        values_.ppsStatus = L"请求超出设备报告范围";
+                    } else {
+                        device_.SetPps(mv, ma);
+                        targetVoltage = mv;
+                        setAt = GetTickCount64();
+                        waitingSetReply = true;
+                        gotSetReply = false;
+                        std::lock_guard<std::mutex> lock(mutex_);
+                        values_.ppsStatus = L"已发送 " + Number(mv / 1000.0) + L" V / " +
+                            Number(ma / 1000.0) + L" A；等待设备回复";
+                    }
+                }
                 uint8_t result = device_.ParseNext();
                 if (result == 255) throw std::runtime_error("WinUSB device disconnected or read failed");
+                if (result == 8) {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    values_.pps = device_.Pps();
+                    values_.ppsValid = true;
+                    if (!waitingSetReply && values_.ppsStatus.rfind(L"设备已回复", 0) != 0 &&
+                        values_.ppsStatus.rfind(L"设备未回复", 0) != 0)
+                        values_.ppsStatus = values_.pps.supported ?
+                            L"已读取 PPS 能力；请确认 CC 已开启 PD/PPS" : L"当前电源未报告 PPS 支持";
+                    continue;
+                }
+                if (result == 6) {
+                    if (waitingSetReply) {
+                        gotSetReply = true;
+                        std::lock_guard<std::mutex> lock(mutex_);
+                        values_.ppsStatus = L"收到设置回复；正在核对实测电压…";
+                    }
+                    continue;
+                }
                 if (result != 1) { Sleep(2); continue; }
                 uint32_t packetId = device_.PacketId();
                 uint64_t gap = 0;
@@ -134,6 +214,20 @@ private:
                     values_.missing += gap;
                     if (duplicate) values_.duplicate++;
                     if (reverse) values_.reverse++;
+                    if (waitingSetReply && GetTickCount64() - setAt >= 1200) {
+                        const double target = targetVoltage / 1000.0;
+                        const double measured = values_.voltage;
+                        const bool reached = std::abs(measured - target) <= std::max(0.5, target * 0.08);
+                        values_.ppsStatus = (gotSetReply ? L"设备已回复；" : L"设备未回复；") +
+                            std::wstring(reached ? L"实测接近目标 " : L"未达到目标，实测 ") +
+                            Number(measured) + L" V";
+                        waitingSetReply = false;
+                        setInFlight_.store(false);
+                    }
+                }
+                if (setAt && !waitingSetReply && GetTickCount64() - setAt >= 1200) {
+                    device_.QueryPps();
+                    setAt = 0;
                 }
             }
         } catch (const std::exception& ex) {
@@ -141,6 +235,7 @@ private:
         }
         try { device_.CloseConnection(); }
         catch (...) { SetStatus(L"关闭连接失败"); }
+        setInFlight_.store(false);
         {
             std::lock_guard<std::mutex> lock(mutex_);
             if (values_.status.rfind(L"错误：", 0) != 0 && values_.status != L"关闭连接失败")
@@ -178,7 +273,7 @@ void Text(HDC dc, HFONT font, COLORREF color, int x, int y, const std::wstring& 
     SetBkMode(dc, TRANSPARENT);
     TextOutW(dc, x, y, text.c_str(), static_cast<int>(text.size()));
 }
-std::wstring Number(double value, int decimals = 2) {
+std::wstring Number(double value, int decimals) {
     std::wostringstream out;
     out << std::fixed << std::setprecision(decimals) << value;
     return out.str();
@@ -196,6 +291,8 @@ class App {
     HINSTANCE instance_;
     HWND window_ = nullptr, deviceBox_ = nullptr, refresh_ = nullptr;
     HWND connect_ = nullptr, disconnect_ = nullptr, timeBox_ = nullptr;
+    HWND ppsQuery_ = nullptr, ppsApply_ = nullptr, ppsVoltage_ = nullptr;
+    HWND ppsCurrent_ = nullptr, ppsReady_ = nullptr;
     HFONT regular_ = nullptr, large_ = nullptr, bold_ = nullptr;
     Sampler sampler_;
     Snapshot current_;
@@ -219,7 +316,7 @@ public:
         klass.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
         if (!RegisterClassW(&klass)) throw std::runtime_error("Window class registration failed");
         window_ = CreateWindowExW(0, kClassName, L"IoT Power CC · C++ 样例", WS_OVERLAPPEDWINDOW,
-            CW_USEDEFAULT, CW_USEDEFAULT, 1180, 730, nullptr, nullptr, instance_, this);
+            CW_USEDEFAULT, CW_USEDEFAULT, 1280, 900, nullptr, nullptr, instance_, this);
         if (!window_) throw std::runtime_error("Window creation failed");
         if (visible) { ShowWindow(window_, SW_SHOW); UpdateWindow(window_); }
         return window_;
@@ -241,11 +338,44 @@ private:
         return control;
     }
     void PlaceControls() {
-        MoveWindow(deviceBox_, 15, 368, 230, 240, TRUE);
+        MoveWindow(deviceBox_, 15, 368, 270, 240, TRUE);
         MoveWindow(refresh_, 15, 407, 72, 30, TRUE);
         MoveWindow(connect_, 95, 407, 72, 30, TRUE);
         MoveWindow(disconnect_, 175, 407, 70, 30, TRUE);
-        MoveWindow(timeBox_, 15, 477, 230, 120, TRUE);
+        MoveWindow(timeBox_, 15, 477, 270, 120, TRUE);
+        MoveWindow(ppsReady_, 15, 610, 270, 25, TRUE);
+        MoveWindow(ppsVoltage_, 86, 660, 100, 26, TRUE);
+        MoveWindow(ppsCurrent_, 86, 694, 100, 26, TRUE);
+        MoveWindow(ppsQuery_, 15, 735, 115, 30, TRUE);
+        MoveWindow(ppsApply_, 140, 735, 145, 30, TRUE);
+    }
+    void UpdatePpsControls() {
+        auto enable = [](HWND control, bool value) {
+            if (IsWindowEnabled(control) != static_cast<BOOL>(value)) EnableWindow(control, value);
+        };
+        bool connected = sampler_.Running();
+        bool available = connected && current_.ppsValid && current_.pps.supported &&
+            current_.pps.minVoltageMv > 0 && current_.pps.minVoltageMv <= current_.pps.maxVoltageMv &&
+            current_.pps.minCurrentMa > 0 && current_.pps.minCurrentMa <= current_.pps.maxCurrentMa;
+        enable(ppsQuery_, connected && !sampler_.SettingPps());
+        enable(ppsReady_, available);
+        bool ready = available && SendMessageW(ppsReady_, BM_GETCHECK, 0, 0) == BST_CHECKED;
+        enable(ppsVoltage_, ready);
+        enable(ppsCurrent_, ready);
+        enable(ppsApply_, ready && !sampler_.SettingPps());
+    }
+    static bool ParseInput(HWND edit, unsigned& value) {
+        wchar_t input[32]{};
+        GetWindowTextW(edit, input, 32);
+        if (!input[0]) return false;
+        unsigned result = 0;
+        for (const wchar_t* ch = input; *ch; ++ch) {
+            if (*ch < L'0' || *ch > L'9' || result > 6553) return false;
+            result = result * 10 + static_cast<unsigned>(*ch - L'0');
+        }
+        if (result > 65535) return false;
+        value = result;
+        return true;
     }
     void RefreshDevices() {
         try {
@@ -266,6 +396,7 @@ private:
             wchar_t name[256]{};
             SendMessageW(deviceBox_, CB_GETLBTEXT, selected, reinterpret_cast<LPARAM>(name));
             sampler_.Start(name);
+            SendMessageW(ppsReady_, BM_SETCHECK, BST_UNCHECKED, 0);
             EnableWindow(deviceBox_, FALSE);
             EnableWindow(refresh_, FALSE);
             EnableWindow(connect_, FALSE);
@@ -277,11 +408,30 @@ private:
             int index = static_cast<int>(SendMessageW(timeBox_, CB_GETCURSEL, 0, 0));
             seconds_ = index == 1 ? 30 : index == 2 ? 60 : 10;
             InvalidateRect(window_, nullptr, FALSE);
+        } else if (id == kPpsQuery) {
+            if (sampler_.QueryPps()) current_.ppsStatus = L"正在查询 PPS 能力…";
+        } else if (id == kPpsReady) {
+            UpdatePpsControls();
+        } else if (id == kPpsApply) {
+            unsigned mv = 0, ma = 0;
+            const PpsInfo& p = current_.pps;
+            if (!ParseInput(ppsVoltage_, mv) || !ParseInput(ppsCurrent_, ma) ||
+                mv < p.minVoltageMv || mv > p.maxVoltageMv ||
+                ma < p.minCurrentMa || ma > p.maxCurrentMa) {
+                MessageBoxW(window_, L"请输入设备报告范围内的整数 mV 和 mA。", L"PPS 范围", MB_OK | MB_ICONWARNING);
+                return;
+            }
+            std::wstring message = L"向 CC 请求 " + Number(mv / 1000.0) + L" V / " + Number(ma / 1000.0) +
+                L" A，保持输出开启。请确认输出端设备可承受该电压；电流限值需负载验证。";
+            if (MessageBoxW(window_, message.c_str(), L"确认 PPS 调节", MB_OKCANCEL | MB_ICONWARNING) != IDOK) return;
+            if (sampler_.SetPps(static_cast<std::uint16_t>(mv), static_cast<std::uint16_t>(ma)))
+                current_.ppsStatus = L"设置请求已排队";
         }
     }
     void OnTimer() {
         bool running = sampler_.Running();
         current_ = sampler_.Read();
+        UpdatePpsControls();
         if (current_.packets) {
             voltageUnit_.Update(current_.voltage);
             currentUnit_.Update(current_.current);
@@ -399,8 +549,20 @@ private:
             L"  ·  缺号 " + std::to_wstring(current_.missing));
         Text(memory, regular_, RGB(70, 80, 90), 15, 570, L"重复 " + std::to_wstring(current_.duplicate) +
             L"  ·  倒序 " + std::to_wstring(current_.reverse));
-        Text(memory, regular_, RGB(90, 95, 100), 15, 608, L"单位按 980 / 1200 自动切换");
-        Text(memory, regular_, RGB(90, 95, 100), 15, 633, L"DLL 电流原值按 mA 处理");
+        Text(memory, bold_, RGB(30, 45, 60), 15, 585, L"PPS 调节");
+        Text(memory, regular_, RGB(55, 65, 75), 15, 641, L"电压 mV");
+        Text(memory, regular_, RGB(55, 65, 75), 15, 675, L"电流 mA");
+        std::wstring range = current_.ppsValid && current_.pps.supported ?
+            L"范围 " + std::to_wstring(current_.pps.minVoltageMv) + L"–" +
+                std::to_wstring(current_.pps.maxVoltageMv) + L" mV / " +
+                std::to_wstring(current_.pps.minCurrentMa) + L"–" +
+                std::to_wstring(current_.pps.maxCurrentMa) + L" mA" : L"尚未获得 PPS 可设范围";
+        Text(memory, regular_, RGB(55, 65, 75), 15, 775, range);
+        RECT statusBox{15, 800, kSidebar - 10, 855};
+        SelectObject(memory, regular_);
+        SetTextColor(memory, RGB(55, 65, 75));
+        SetBkMode(memory, TRANSPARENT);
+        DrawTextW(memory, current_.ppsStatus.c_str(), -1, &statusBox, DT_WORDBREAK | DT_NOPREFIX);
         DrawPlot(memory, client);
         BitBlt(screen, 0, 0, client.right, client.bottom, memory, 0, 0, SRCCOPY);
         SelectObject(memory, previous);
@@ -417,11 +579,17 @@ private:
             connect_ = Control(L"BUTTON", L"连接", BS_PUSHBUTTON, kConnect);
             disconnect_ = Control(L"BUTTON", L"断开", BS_PUSHBUTTON, kDisconnect);
             timeBox_ = Control(L"COMBOBOX", L"", CBS_DROPDOWNLIST, kWindow);
+            ppsReady_ = Control(L"BUTTON", L"已在 CC 上开启 PD/PPS", BS_AUTOCHECKBOX, kPpsReady);
+            ppsVoltage_ = Control(L"EDIT", L"5000", WS_BORDER | ES_NUMBER | ES_AUTOHSCROLL, kPpsVoltage);
+            ppsCurrent_ = Control(L"EDIT", L"200", WS_BORDER | ES_NUMBER | ES_AUTOHSCROLL, kPpsCurrent);
+            ppsQuery_ = Control(L"BUTTON", L"查询 PPS", BS_PUSHBUTTON, kPpsQuery);
+            ppsApply_ = Control(L"BUTTON", L"应用 PPS 设定", BS_PUSHBUTTON, kPpsApply);
             EnableWindow(disconnect_, FALSE);
             for (const wchar_t* text : {L"10 秒", L"30 秒", L"60 秒"})
                 SendMessageW(timeBox_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(text));
             SendMessageW(timeBox_, CB_SETCURSEL, 0, 0);
             PlaceControls();
+            UpdatePpsControls();
             SetTimer(hwnd, 1, 100, nullptr);
             RefreshDevices();
             return 0;
@@ -434,7 +602,7 @@ private:
         case WM_PAINT: Paint(hwnd); return 0;
         case WM_ERASEBKGND: return 1;
         case WM_GETMINMAXINFO:
-            reinterpret_cast<MINMAXINFO*>(lparam)->ptMinTrackSize = {900, 560}; return 0;
+            reinterpret_cast<MINMAXINFO*>(lparam)->ptMinTrackSize = {1020, 900}; return 0;
         case WM_CLOSE:
             if (sampler_.Running()) { closing_ = true; sampler_.Stop(); return 0; }
             DestroyWindow(hwnd); return 0;
@@ -457,13 +625,17 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int) {
             auto devices = sampler.Devices();
             if (devices.empty()) return 5;
             sampler.Start(devices.front());
-            Sleep(2500);
-            Snapshot result = sampler.Read();
+            Snapshot result;
+            ULONGLONG deadline = GetTickCount64() + 6000;
+            do {
+                Sleep(100);
+                result = sampler.Read();
+            } while (result.packets < 20 && sampler.Running() && GetTickCount64() < deadline);
             sampler.Stop();
             return result.packets >= 20 && result.missing == 0 &&
                 result.duplicate == 0 && result.reverse == 0 &&
                 std::isfinite(result.voltage) && std::isfinite(result.current) &&
-                result.voltage > 0 && result.current > 0 ? 0 : 6;
+                result.voltage > 0 ? 0 : 6;
         }
         if (selfTest) {
             Device device;

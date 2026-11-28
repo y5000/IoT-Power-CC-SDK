@@ -1,12 +1,14 @@
 # IoT Power CC SDK 与直接 WinUSB 采样研究
 
+研究整理与自主样例开发：ChatGPT。原厂程序、DLL 及所引第三方项目的权利归各自权利人所有。
+
 更新日期：2026-11-28。本文档汇总前次会话中的实机截图与本机文件复核结果。研究对象是用户现有的 `E:\Downloads\Programs\IoTPowerSDK`，未把第三方程序当作本项目源代码。
 
 ## 当前开发版本：C++
 
-**当前主开发版本为 C++。** [C++ 直接 WinUSB 版本](samples/cpp/README.md)现已在本机设备上取得状态校准和 800 点采样帧，电压、电流、功率及曲线不再依赖 `iot_parser.dll`。[协议与实测记录](references/CC-Direct-WinUSB.md)说明帧布局和仍需验证的边界。.NET 与 Python 保留为既有对比样例。
+**当前主开发版本为 C++。** [C++ 直接 WinUSB 版本](samples/cpp/README.md)现已在本机设备上取得状态校准和 800 点采样帧，电压、电流、功率、曲线及 PPS 查询/调节均不依赖 `iot_parser.dll`。[采样协议](references/CC-Direct-WinUSB.md)和[PPS 调节实测](references/CC-Direct-PPS.md)记录帧布局与验证边界。.NET 与 Python 保留为既有对比样例。
 
-双击 `start-cpp-sample.bat`，使用本机便携式 Clang 工具链构建并打开 Win32/GDI 桌面程序。当前实现只发送 `0x04` 状态查询并读取采样，不包含输出设置或 ResourceMonitor 的 `0xF0` 指令。
+双击 `start-cpp-sample.bat`，使用本机便携式 Clang 工具链构建并打开 Win32/GDI 桌面程序。无需开发工具可使用 [Windows x64 便携包](dist/IoTPowerCC-Cpp-Win64.zip)。连接后软件查询 PPS 范围；用户确认 CC 已开启 PD/PPS 后，可在范围内输入 mV/mA 并应用。软件显示设备回复和实测电压；不提供关闭输出操作，也不发送 ResourceMonitor 的 `0xF0` 指令。
 
 ## Python 首版（v0.1）
 
@@ -24,7 +26,7 @@ python app.py
 
 **.NET 对比样例：**双击 `start-dotnet-sample.bat`，在 [.NET 样例说明](samples/dotnet/README.md)中查看范围与单位边界。它把电压和电流放在同一张双刻度曲线上，功率只显示数值。Delphi 7 只能构建 32 位程序，当前两份 DLL 均为 64 位，Delphi 样例待 64 位环境再做。
 
-**计量边界：**当前 CC 上，用户在相同负载下对照官方客户端确认：DLL 电流原值约 `993.2572` 时，客户端显示约 `993 mA / 1 A`。因此 Python 与 .NET 样例按 DLL 原值为 **mA** 处理，内部除以 1000 转为 A；C++ 直接版使用设备状态回复中的校准系数。功率按逐点 `V × A` 计算；例如 `4.8438 V × 993.2572 mA ≈ 4.811 W`。这确认了当前组合的数量级，绝对精度仍未用已知负载校准，也不能直接推广到其他 DLL 版本。曲线时间轴按 10 kHz 推算，不代表独立时间戳测量。程序不控制设备输出。
+**计量边界：**当前 CC 上，用户在相同负载下对照官方客户端确认：DLL 电流原值约 `993.2572` 时，客户端显示约 `993 mA / 1 A`。因此 Python 与 .NET 样例按 DLL 原值为 **mA** 处理，内部除以 1000 转为 A；C++ 直接版使用设备状态回复中的校准系数。功率按逐点 `V × A` 计算；例如 `4.8438 V × 993.2572 mA ≈ 4.811 W`。这确认了当前组合的数量级，绝对精度仍未用已知负载校准，也不能直接推广到其他 DLL 版本。曲线时间轴按 10 kHz 推算，不代表独立时间戳测量。PPS 空载实测只验证电压变化，未验证限流值。
 
 ## 当前结论
 
@@ -53,11 +55,12 @@ python app.py
 
 - [实验记录](docs/实验记录.md)：来源核对、USB 连接、800 点、10 秒与 60 秒采集结果及证据边界。
 - [接口与兼容性](docs/接口与兼容性.md)：已观察到的 API、版本差异和 LuatPower 限制。
-- [IOTPower 3.0.0.0 原始 DLL 能力研究](references/IOTPower-3.0.0.0-DLL-Capabilities.md)：58 个导出、只读字段实测、设备版本回复及未验证接口边界。
+- [IOTPower 3.0.0.0 原始 DLL 能力研究](references/IOTPower-3.0.0.0-DLL-Capabilities.md)：58 个导出，以 🔴 标记已确认用途的 API，并汇总采样、版本、PPS 设置与未验证接口边界。
 - [原厂 DLL 的 CC PD/PPS 设置实测](references/CC-PD-DLL-Test.md)：当前电源下的 PPS 查询、5 V/9 V 设置请求、回复与实际电压对照。
 - [原厂 DLL 通用状态 getter 的 CC 实测](references/CC-DLL-Generic-Getters.md)：11 个状态/显示字段在 5 V、12 V、页面切换条件下的读数与适用边界。
 - [ResourceMonitor WinUSB 通信研究](references/ResourceMonitor-USB-Protocol.md)：第三方源码中的枚举、端点查询及 64 字节发送帧，与本机 DLL 实测分开记录。
 - [直接 WinUSB 采样协议](references/CC-Direct-WinUSB.md)：本机端点、状态回复、3212 字节采样帧、校准换算及 C++ 脱离 DLL 的验收范围。
+- [直接 WinUSB PPS 协议与实测](references/CC-Direct-PPS.md)：PPS 能力查询、64 字节设置帧、9 V→7 V→9 V 实测及越界请求结果。
 - [后续待办](TODO.md)：尚需复测和核实的项目。
 
 ## Git 与分发边界

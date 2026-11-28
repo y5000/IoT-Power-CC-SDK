@@ -5,7 +5,7 @@
 ## 来源与边界
 
 - [PandaAdap ResourceMonitor](https://github.com/PandaAdap/iot-power-cc-ResourceMonitor/blob/f200391553a9d524666c9fb40f9f31603a956ad1/iot-power-cc-ResourceMonitor/iot-power-cc-ResourceMonitorDlg.cpp) 提供 VID/PID、SetupAPI 枚举、WinUSB 连接和 Bulk 端点查询的研究线索；它只向设备写电脑资源数据，没有采样帧的读取和解码实现。
-- 本项目独立编写的 [C++ WinUSB 探针](../samples/cpp/winusb_probe.cpp) 和 [直接采样实现](../samples/cpp/winusb_device.cpp) 才是下面原始帧、端点和读数的本机证据。探针不加载 `iot_parser.dll`；主程序现也不加载该 DLL。
+- 本项目独立编写的 [C++ WinUSB 探针](../samples/cpp/winusb_probe.cpp) 和 [直接采样实现](../samples/cpp/winusb_device.cpp) 才是下面原始帧、端点和读数的本机证据。探针不加载 `iot_parser.dll`；主程序现也不加载该 DLL。后续加入的输出调节见[单独的 PPS 记录](CC-Direct-PPS.md)。
 - 本机原始数据暂存于 `R:\TEMP\winusb-raw.bin`，未纳入 Git。设备特定校准值只作为例子；程序每次连接都重新向设备查询，不固化这些数字。
 
 ## 设备与通信流程
@@ -13,7 +13,7 @@
 1. Windows PnP 当前显示设备 `IotPower-cc`，服务为 `WINUSB`。通过 `GUID_DEVINTERFACE_USB_DEVICE` 枚举，接口路径包含 `vid_1209`、`pid_7301` 和 `cc-1a5d66a20`。
 2. `CreateFileW` 打开路径，`WinUsb_Initialize` 初始化接口 0；查询到两个 Bulk 端点：**IN `0x81`、OUT `0x02`**，最大 USB 包长均为 **64 字节**。这些地址是本机实测值，不应对其他设备写死。
 3. CC 上电后已在 Bulk IN 自发发送 3212 字节采样帧；仅打开并读取即可观察到原始帧，但未取得校准系数时不能给出可信物理读数。
-4. 主机向 Bulk OUT 发送 64 字节**状态查询**：偏移 `0–3 = 55 AA 40 04`、`4–61 = 00`、`62–63 = 0A 0D`。这是静态分析定位到的 `iot_uart_send_initial` 对该 CC 使用的帧，并已由本机直接 WinUSB 查询得到状态回复。本程序没有设置输出的代码，也未发送 ResourceMonitor 的 `0xF0` 包；未对查询前后的设备输出状态做独立测量。
+4. 主机向 Bulk OUT 发送 64 字节**状态查询**：偏移 `0–3 = 55 AA 40 04`、`4–61 = 00`、`62–63 = 0A 0D`。这是静态分析定位到的 `iot_uart_send_initial` 对该 CC 使用的帧，并已由本机直接 WinUSB 查询得到状态回复。本节所述采样验证阶段没有设置输出，也未发送 ResourceMonitor 的 `0xF0` 包；后续加入的 PPS 设置另见[调节记录](CC-Direct-PPS.md)。
 5. 从 Bulk IN 字节流扫描帧头与长度，容忍一次 USB 读取从帧中途开始、一次读取包含多个帧；按帧类型处理状态与采样。USB 传输块本身不是协议帧边界。
 
 ## 本机帧格式
@@ -47,5 +47,5 @@ P_W = V * I_A
 
 - 只读探针第一次捕获：15 个完整采样帧，包序号 `23708–23722` 连续，帧尾均为 `0A 0D`。一次 Bulk IN 返回曾从帧中间开始；状态查询后也出现过同一次读取含 **64 字节状态帧 + 3212 字节采样帧**。
 - 使用本项目直接 WinUSB C++ 解码器，连续读取 **125 帧**、共 `100,000` 个样本对；这次收到的帧中包序号跳号为 **0**。前几帧约 `4.83 V`、`1.07 A`、`5.15–5.19 W`。本机 DLL 参考读取曾得到约 `4.82 V`、`1.09 A`，两者不是同一时间/同一帧，不能写成误差或精度验证。
-- C++ 主程序的链接依赖包含 Windows `SETUPAPI.dll` 和 `WINUSB.DLL`，不含 `iot_parser.dll`；源码中不再加载或调用该 DLL。**当前设备的电压、电流、功率及曲线已具备脱离厂商 DLL 的采样路径**。
+- C++ 主程序的链接依赖包含 Windows `SETUPAPI.dll` 和 `WINUSB.DLL`，不含 `iot_parser.dll`；源码中不再加载或调用该 DLL。**当前设备的电压、电流、功率及曲线已具备脱离厂商 DLL 的采样路径**；PPS 调节也已通过直接 WinUSB 实测，见[独立记录](CC-Direct-PPS.md)。
 - 尚未验证 24 小时稳定性、拔插恢复、所有电流档位、不同固件或其他 IoT Power 型号；包序号连续只证明本次接收序列未发现跳号。绝对测量精度仍需已知标准负载验证。
