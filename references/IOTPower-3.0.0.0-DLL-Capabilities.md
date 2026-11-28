@@ -1,13 +1,13 @@
 # IOTPower 3.0.0.0 原始 DLL 能力研究
 
-日期：2026-11-28。对象：`IOTPower3.0.0.0/iot_parser.dll`，SHA256 `B8FEEF285C137529EDBEE899D753F9BFB565DAF2343718EB48DBF018E256E562`，x64，1,006,592 字节。测试设备：`CC-1A5D66A20`，设备类别 `4`。这里的 `3.0.0.0` 是客户端发行版本；本次设备版本查询返回 `1.3.0`，两者不能混用。
+日期：2026-11-28。对象：`IOTPower3.0.0.0/iot_parser.dll`，SHA256 `B8FEEF285C137529EDBEE899D753F9BFB565DAF2343718EB48DBF018E256E562`，x64，1,006,592 字节。测试设备：`CC-1A5D66A20`，设备类别 `4`。这里的 `3.0.0.0` 是客户端发行版本；DLL 读取到的设备固件版本为 `1.3.0`，用户已在设备上确认，两者不能混用。
 
 ## 证据与测试边界
 
-- 直接检查**原始 DLL** 的 PE 导出表；用解包副本反汇编，只判断 getter 的读内存方式、索引上界和返回寄存器，没有改动原始 DLL。
-- 使用 `ctypes` 按已知接口连接本机 CC：枚举 → `iot_uart_open_usb` → `iot_uart_send_initial` → `iot_parse` → getter → `iot_uart_send_get_version` → `iot_parse` → getter → `iot_uart_request_close`。初始化请求和版本查询是本次仅有的发往设备的请求；没有调用输出设置、PPS 设置、测试、更新、通用发送等函数。
-- 本次设备测量输入为零，采样索引 `0/399/799` 的电压、电流均为 `0.0`。因此本次只能证明取数路径和字段访问可用，不能重新验证非零值精度。此前约 5.1 V、约 993 mA 及 10 秒/60 秒采样结果继续以[实验记录](../docs/实验记录.md)为准。
-- 本次只在当前 CC 和这份 DLL 上实测。getter 返回零表示**此时 DLL 缓存中的值为零**，不等同于设备不支持该功能，也不等同于字段单位或物理意义已经确认。
+- 直接检查**原始 DLL** 的 PE 导出表；用解包副本反汇编核对 getter 的缓存访问、索引上界及 CC 的 PPS 查询/设置帧，没有改动原始 DLL。
+- 首轮通过 `ctypes` 完成枚举、打开 USB、初始化、采样、版本查询和关闭；当时只读且输入测量为零。后续在用户逐次确认电源与设备状态后，又通过同一**原始 DLL** 实测 PPS 查询、范围读取、设置请求，以及通用状态 getter 对照。直接 WinUSB 的独立结果另见[直接 PPS 记录](CC-Direct-PPS.md)，不能混作 DLL 调用证据。
+- 首轮零输入时，索引 `0/399/799` 电压、电流均为 `0.0`；后续非零电压、约 993 mA 单位对照及 10 秒/60 秒采样结果分别见[PPS 实测](CC-PD-DLL-Test.md)和[实验记录](../docs/实验记录.md)。
+- 仅在当前 CC、该 DLL 和本次输入电源上实测。getter 返回零表示**当时 DLL 缓存中的值为零**，不等同于设备不支持功能；没有观察到非零变化的字段不能按名称解释。
 
 ## 实测结果
 
@@ -15,30 +15,33 @@
 | --- | --- | --- |
 | `iot_usb_get_devices` | 返回 `CC-1A5D66A20` | 返回 `char*`，复制内容后调用同 DLL 的 `free_s(ptr)`，本机成功完成；不得交给其它分配器释放。 |
 | `iot_uart_open_usb` | 返回 `1` | 当前 USB 设备打开成功。 |
-| `iot_parse` | 收到 `1`、`4`；版本查询后收到 `3` | 当前 DLL 分别将它们用作采样、状态、版本回复；`0` 也多次出现。其它返回码未实测。 |
+| `iot_parse` | 收到 `1`、`4`、`3`、`8`、`6` | 分别对应采样、状态、版本、PPS 查询、设置回复；`0` 为无完整回复。`6` 不代表设置已生效。 |
 | `iot_get_class()` | 打开后先为 `0`；收到采样后为 `4` | 设备类别的当前缓存值。 |
 | `iot_get_pack_id()` | 打开后 `0`；采样后非零且变化（如 `36830`） | 包号可用于序列检查；本次没有做长时间丢包测试。 |
-| `iot_get_voltage(i)` / `iot_get_current(i)` | `i=0,399,799` 均为 `0.0` | 反汇编显示有效索引 `0..799`，返回 `double`。本次无非零输入。此前当前 CC 的电流原值与官方客户端 mA 读数一致。 |
-| `iot_get_current_uint()`、`iot_get_set_current()`、`iot_get_set_voltage()`、`iot_get_power_on()` | 在状态回复 `4` 后均为 `0` | 是 DLL 缓存状态的实测读数；设置值和开关值为零不表示已经改变输出。旧[动态库说明](https://gitee.com/dingjg8944/iot-power/blob/master/dynamic_library/readme.md)给出这些字段含义，但文档版本较旧。 |
+| `iot_get_voltage(i)` / `iot_get_current(i)` | 索引 `0..799`；非零输入时电压约 5 V、电流约 993 mA | 返回 `double`。用户在相同负载下用官方客户端对照电流数量级，当前组合的 DLL 电流原值按 mA 解释；绝对精度未独立校准。 |
+| `iot_get_current_uint()`、`iot_get_set_current()`、`iot_get_set_voltage()`、`iot_get_power_on()` 及两个 `_u32` 版本 | PPS 5 V / 3 A → 12 V / 1 A → 5 V / 3 A 时均为 `0` | 这些字段未反映当前 CC 的 PPS 设定或实际输出；不能将 `power_on=0` 解释为输出关闭。详见[通用 getter 对照](CC-DLL-Generic-Getters.md)。 |
+| `iot_uart_send_pps()` → 八个 `iot_get_pps_*` | 收到 `8`；两种输入电源分别报告 `3300–11000 mV / 100–2000 mA`、`3300–21000 mV / 100–3000 mA` | `is_support=1` 时四个范围 getter 与 CC 屏幕相符。`is_on=1` 在固定档位页面也出现；`voltage/current` 当前值有时为 `2000/15000` 或 `0/0`，不能始终当作当前设定。 |
+| `iot_uart_send_set(current,0,voltage,1)` | 在 PPS 条件下，7 V/0.5 A 和 12 V/1 A 等请求收到 `6`，CC 采样电压随请求改变 | 电流单位 mA、电压单位 mV，最后参数 `1` 保持输出开启。原厂 DLL 9 V → 7 V → 9 V 复测约 `9.22 → 7.31 → 9.32 V`；空载未验证限流。设置回复全零不能单独证明生效。 |
+| `iot_get_charge_status()` | 接入约 1.46 A 负载、重新插入手机约 57–179 mA 后仍为 `0` | 不能用 `0` 判断无负载；完整状态编码未知。 |
 | `iot_uart_send_get_version()` → `iot_get_ver(0..5)` | 解析回复 `3`；字节 `49,46,51,46,48,0`，ASCII `1.3.0` | 这是设备版本回复字段，不是 DLL 文件版本。反汇编显示 `iot_get_ver` 需要 `int32` 索引且有效范围 `0..5`。 |
 | `iot_uart_request_close()` | 正常返回 | 本次连接按请求关闭。 |
 
-另外，`iot_get_show_mode`、`iot_get_cursor`、`iot_get_set_mode`、`iot_get_charge_status`、`iot_get_power_show_mode`、`iot_get_set_current_u32`、`iot_get_set_voltage_u32`、`iot_get_total_wattage`、四个 `iot_get_out_res_current_*`、所有 `iot_get_pps_*`、`iot_get_out_data_range` 在状态回复后均读到零。索引型 `iot_get_id(0..15)`、`iot_get_out_data(0..31)`、`iot_get_reg_cmd(0..1)` 也均为零。这些仅是**字段访问和当前值**的实测；没有相应非零状态或独立资料核对单位，不能据此确认物理定义。`iot_get_total_wattage` 和 `iot_get_out_res_current_*` 在反汇编中从缓存读取 `float32`，这也不说明其值是 W、Wh 或校准系数。
+首轮只读时，`iot_get_show_mode`、`iot_get_cursor`、`iot_get_set_mode`、`iot_get_charge_status`、`iot_get_power_show_mode`、`iot_get_total_wattage`、四个 `iot_get_out_res_current_*`、`iot_get_out_data_range` 及所有 PPS getter 曾为零；**后续 PPS 查询已取得非零支持和范围字段**，不得再沿用“所有 PPS getter 全零”的首轮结论。索引型 `iot_get_id(0..15)`、`iot_get_out_data(0..31)`、`iot_get_reg_cmd(0..1)` 首轮也均为零。`total_wattage` 和 `out_res_current_*` 从缓存读取 `float32`，但 W/Wh 或校准语义未证实。
 
 ## 按导出名称整理的能力范围
 
-原始 PE 导出表共 **58 项**，包括 `free_s` 和 57 个 `iot_*`。下表中“名称提示”只用于定位研究方向，不代表在当前 CC 上通过功能验收。
+原始 PE 导出表共 **58 项**，包括 `free_s` 和 57 个 `iot_*`。下表中带 <span style="color:#c62828">🔴 红色标记</span> 的名称，表示已在当前 CC 上实测并确认其**所标明的用途**；未标红的名称可能已经读取过零值，但功能语义仍未确认。红色标记不代表跨型号兼容或计量精度认证。
 
 | 范围 | 导出名称 | 当前证据 |
 | --- | --- | --- |
-| 设备发现与连接 | `iot_usb_get_devices`、`free_s`、`iot_uart_open_usb`、`iot_uart_request_close` | 当前 CC 实测。`iot_uart_open`、`iot_uart_open_s`、`iot_uart_open_tcp`、`iot_uart_is_open` 另有导出，串口/TCP 未测试。 |
-| 解析与样本 | `iot_parse`、`iot_get_voltage`、`iot_get_current`、`iot_get_pack_id`、`iot_get_class` | 当前 CC 实测；800 点有效索引由反汇编及此前非零采样支持。 |
+| 设备发现与连接 | <span style="color:#c62828">🔴 `iot_usb_get_devices`</span>、<span style="color:#c62828">🔴 `free_s`</span>、<span style="color:#c62828">🔴 `iot_uart_open_usb`</span>、<span style="color:#c62828">🔴 `iot_uart_request_close`</span> | 枚举、打开及关闭当前 CC 已实测；`free_s` 释放同 DLL 分配的枚举字符串。`iot_uart_open`、`iot_uart_open_s`、`iot_uart_open_tcp`、`iot_uart_is_open` 串口/TCP 路径未测试。 |
+| 解析与样本 | <span style="color:#c62828">🔴 `iot_parse`</span>、<span style="color:#c62828">🔴 `iot_get_voltage`</span>、<span style="color:#c62828">🔴 `iot_get_current`</span>、<span style="color:#c62828">🔴 `iot_get_pack_id`</span>、<span style="color:#c62828">🔴 `iot_get_class`</span> | 当前 CC 的包类型、800 点取样、包号和类别已实测。 |
 | 状态与显示字段 | `iot_get_current_uint`、`iot_get_set_current`、`iot_get_set_voltage`、`iot_get_set_current_u32`、`iot_get_set_voltage_u32`、`iot_get_power_on`、`iot_get_show_mode`、`iot_get_cursor`、`iot_get_set_mode`、`iot_get_power_show_mode`、`iot_get_charge_status` | Getter 当前值已读；仅旧文档明确说明部分字段。其它名称暗示显示/设置状态，实际语义未验证。 |
-| 版本与设备标识 | `iot_uart_send_get_version`、`iot_get_ver`、`iot_get_id` | 版本请求/回复实测；`iot_get_id` 为 16 字节索引 getter，但当前全零，来源和编码未知。 |
+| 版本与设备标识 | <span style="color:#c62828">🔴 `iot_uart_send_get_version`</span>、<span style="color:#c62828">🔴 `iot_get_ver`</span>、`iot_get_id` | 版本请求/回复实测；`iot_get_id` 为 16 字节索引 getter，但当前全零，来源和编码未知。 |
 | 其它测量或输出缓存 | `iot_get_total_wattage`、`iot_get_out_data_range`、`iot_get_out_data`、`iot_get_out_res_current_200ua`、`iot_get_out_res_current_2ma`、`iot_get_out_res_current_200ma`、`iot_get_out_res_current_2a`、`iot_get_reg_cmd` | getter 当前值已读，全部为零；名称提示输出档位、累计量或寄存器，未证实含义及单位。`out_data` 反汇编显示 32 个 `uint16` 槽。 |
-| PPS | `iot_get_pps_is_on`、`iot_get_pps_is_support`、`iot_get_pps_voltage`、`iot_get_pps_current`、`iot_get_pps_min_voltage`、`iot_get_pps_max_voltage`、`iot_get_pps_min_current`、`iot_get_pps_max_current`、`iot_uart_send_pps` | getter 当前全零；未发送 PPS 指令，不能认定当前 CC 支持或不支持 PPS。 |
-| 回复/诊断 | `iot_get_update_msg`、`iot_get_set_reply`、`iot_get_test_reply`、`iot_check_device`、`iot_check_power_test` | 仅导出表和部分反汇编；未调用。不能从名称推断安全性或返回码。 |
-| 发送/控制 | `iot_uart_send`、`iot_uart_send_initial`、`iot_uart_send_get_version`、`iot_uart_send_update`、`iot_uart_send_set`、`iot_uart_send_set_fix`、`iot_uart_send_test`、`iot_uart_send_battery_voltages`、`iot_uart_send_monitor_data`、`iot_uart_send_other` | 只有初始化和版本查询实测。其它发送函数可能改变设备输出、测试模式或固件，本次未调用。 |
+| PPS | `iot_get_pps_is_on`、<span style="color:#c62828">🔴 `iot_get_pps_is_support`</span>、`iot_get_pps_voltage`、`iot_get_pps_current`、<span style="color:#c62828">🔴 `iot_get_pps_min_voltage`</span>、<span style="color:#c62828">🔴 `iot_get_pps_max_voltage`</span>、<span style="color:#c62828">🔴 `iot_get_pps_min_current`</span>、<span style="color:#c62828">🔴 `iot_get_pps_max_current`</span>、<span style="color:#c62828">🔴 `iot_uart_send_pps`</span> | 查询与支持/范围已和两种输入电源、CC 屏幕对照。`is_on` 在固定档位页面也为 1；`voltage/current` 当前值有异常，暂不标红。 |
+| 回复/诊断 | `iot_get_update_msg`、`iot_get_set_reply`、`iot_get_test_reply`、`iot_check_device`、`iot_check_power_test` | `iot_get_set_reply(0..5)` 在已收到设置回复 `6` 后读到全零，含义未解；其它接口未完成实测，不能从名称推断安全性或返回码。 |
+| 发送/控制 | `iot_uart_send`、<span style="color:#c62828">🔴 `iot_uart_send_initial`</span>、<span style="color:#c62828">🔴 `iot_uart_send_get_version`</span>、`iot_uart_send_update`、<span style="color:#c62828">🔴 `iot_uart_send_set`</span>、`iot_uart_send_set_fix`、`iot_uart_send_test`、`iot_uart_send_battery_voltages`、`iot_uart_send_monitor_data`、`iot_uart_send_other` | 初始化、版本查询和 CC PPS 范围内设置已实测。`iot_uart_send_set` 的电压变化经采样对照；限流尚未负载验证。其它发送接口未调用。 |
 
 ## ABI 与兼容性注意
 
@@ -49,4 +52,4 @@
 
 ## 下一步
 
-在有可控非零输入和明确设备状态的条件下，对照官方客户端逐项核对 `total_wattage`、输出档位字段和模式字段的单位及变化。若要研究设置/升级类 API，应先取得参数定义与设备状态恢复方案，再单独设计实测；本记录不把名称推测写成已验证功能。
+在有可控非零输入和明确设备状态的条件下，对照官方客户端逐项核对 `total_wattage`、输出档位字段和模式字段的单位及变化；用合适负载验证 PPS 电流限值。其它设置、测试、升级类 API 尚未完成实测，不能按名称推断效果。当前 C++ 直接 WinUSB 的越界请求对照、PPS 页面切换对照及输出保持情况见[独立实测](CC-Direct-PPS.md)，不纳入本 DLL 的 API 功能验收。
