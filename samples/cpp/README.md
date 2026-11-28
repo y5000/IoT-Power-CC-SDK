@@ -14,10 +14,10 @@
 
 ## 已部署的本机工具
 
-本机 Windows PowerShell 会话中执行一行：
+在项目根目录的 Windows PowerShell 会话中执行一行：
 
 ```powershell
-& 'E:\Downloads\Programs\IoTPowerSDK\samples\cpp\env.ps1'
+& '.\samples\cpp\env.ps1'
 ```
 
 脚本只修改当前 PowerShell 进程的 `PATH`，并设置 `IOTCC_CPP_COMPILER`；不修改系统或用户的永久环境变量。工具安装在 `D:\DevTools`，不进入本项目 Git：
