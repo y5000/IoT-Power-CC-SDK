@@ -67,3 +67,18 @@
 | 关闭并重新打开电脑侧 USB 连接 | 只读查询仍返回 `is_on=1`、`is_support=1`、`pps_voltage=5000`、`pps_current=200` | 未另外做独立仪表测量。 |
 
 **结论与边界：**DLL 能在设备已进入 PPS 模式后请求中间电压与电流设定值；CC 自身采样证实电压变化，设备 PPS 查询字段也回报请求的 `7000/500`，然后回报恢复的 `5000/200`。空载下没有足够电流来触发限流，**尚不能证明 0.5 A 限流实际生效**。`7.299 V` 是 CC 自身读数，目标值与读数的差异尚未用独立电压表核对。
+
+### PPS 范围 getter 的只读核对
+
+在用户确认 CC 屏幕显示 `3.3–11 V`、`0.1–2 A` 后，重新打开 USB，仅发送初始化、版本和 PPS 查询，没有发送设置请求。`iot_uart_send_pps()` 收到 `iot_parse=8` 回复后，各 getter 返回：
+
+| Getter | 原始值 | 按屏幕及前述设置测试解释 |
+| --- | ---: | --- |
+| `iot_get_pps_min_voltage` | `3300` | 3.3 V 下限 |
+| `iot_get_pps_max_voltage` | `11000` | 11 V 上限 |
+| `iot_get_pps_min_current` | `100` | 0.1 A 下限 |
+| `iot_get_pps_max_current` | `2000` | 2 A 上限 |
+| `iot_get_pps_voltage` | `5000` | 当前设定 5 V，**不是**范围 |
+| `iot_get_pps_current` | `200` | 当前设定 0.2 A，**不是**范围 |
+
+`iot_get_pps_is_on=1`、`iot_get_pps_is_support=1`。打开 DLL 后但尚未收到 `iot_parse=8` 回复时，这些 PPS getter 读到的是零缓存，不能把它当成电源能力。返回的四个上下限与 CC 屏幕一致，可用于读取本次设备报告的 **PPS 可设范围**；它们不构成充电器全部固定 PD PDO 档位列表。
