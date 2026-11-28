@@ -30,18 +30,18 @@
 
 ## 按导出名称整理的能力范围
 
-原始 PE 导出表共 **58 项**，包括 `free_s` 和 57 个 `iot_*`。下表中带 <span style="color:#c62828">🔴 红色标记</span> 的名称，表示已在当前 CC 上实测并确认其**所标明的用途**；未标红的名称可能已经读取过零值，但功能语义仍未确认。红色标记不代表跨型号兼容或计量精度认证。
+原始 PE 导出表共 **58 项**，包括 `free_s` 和 57 个 `iot_*`。下表中带有 🔴 的导出名称，表示已在当前 CC 上实测并确认其**所标明的用途**；未标记的名称可能已经读取过零值，但功能语义仍未确认。标记不代表跨型号兼容或计量精度认证。
 
 | 范围 | 导出名称 | 当前证据 |
 | --- | --- | --- |
-| 设备发现与连接 | <span style="color:#c62828">🔴 `iot_usb_get_devices`</span>、<span style="color:#c62828">🔴 `free_s`</span>、<span style="color:#c62828">🔴 `iot_uart_open_usb`</span>、<span style="color:#c62828">🔴 `iot_uart_request_close`</span> | 枚举、打开及关闭当前 CC 已实测；`free_s` 释放同 DLL 分配的枚举字符串。`iot_uart_open`、`iot_uart_open_s`、`iot_uart_open_tcp`、`iot_uart_is_open` 串口/TCP 路径未测试。 |
-| 解析与样本 | <span style="color:#c62828">🔴 `iot_parse`</span>、<span style="color:#c62828">🔴 `iot_get_voltage`</span>、<span style="color:#c62828">🔴 `iot_get_current`</span>、<span style="color:#c62828">🔴 `iot_get_pack_id`</span>、<span style="color:#c62828">🔴 `iot_get_class`</span> | 当前 CC 的包类型、800 点取样、包号和类别已实测。 |
+| 设备发现与连接 | 🔴 `iot_usb_get_devices`、🔴 `free_s`、🔴 `iot_uart_open_usb`、🔴 `iot_uart_request_close` | 枚举、打开及关闭当前 CC 已实测；`free_s` 释放同 DLL 分配的枚举字符串。`iot_uart_open`、`iot_uart_open_s`、`iot_uart_open_tcp`、`iot_uart_is_open` 串口/TCP 路径未测试。 |
+| 解析与样本 | 🔴 `iot_parse`、🔴 `iot_get_voltage`、🔴 `iot_get_current`、🔴 `iot_get_pack_id`、🔴 `iot_get_class` | 当前 CC 的包类型、800 点取样、包号和类别已实测。 |
 | 状态与显示字段 | `iot_get_current_uint`、`iot_get_set_current`、`iot_get_set_voltage`、`iot_get_set_current_u32`、`iot_get_set_voltage_u32`、`iot_get_power_on`、`iot_get_show_mode`、`iot_get_cursor`、`iot_get_set_mode`、`iot_get_power_show_mode`、`iot_get_charge_status` | Getter 当前值已读；仅旧文档明确说明部分字段。其它名称暗示显示/设置状态，实际语义未验证。 |
-| 版本与设备标识 | <span style="color:#c62828">🔴 `iot_uart_send_get_version`</span>、<span style="color:#c62828">🔴 `iot_get_ver`</span>、`iot_get_id` | 版本请求/回复实测；`iot_get_id` 为 16 字节索引 getter，但当前全零，来源和编码未知。 |
+| 版本与设备标识 | 🔴 `iot_uart_send_get_version`、🔴 `iot_get_ver`、`iot_get_id` | 版本请求/回复实测；`iot_get_id` 为 16 字节索引 getter，但当前全零，来源和编码未知。 |
 | 其它测量或输出缓存 | `iot_get_total_wattage`、`iot_get_out_data_range`、`iot_get_out_data`、`iot_get_out_res_current_200ua`、`iot_get_out_res_current_2ma`、`iot_get_out_res_current_200ma`、`iot_get_out_res_current_2a`、`iot_get_reg_cmd` | getter 当前值已读，全部为零；名称提示输出档位、累计量或寄存器，未证实含义及单位。`out_data` 反汇编显示 32 个 `uint16` 槽。 |
-| PPS | `iot_get_pps_is_on`、<span style="color:#c62828">🔴 `iot_get_pps_is_support`</span>、`iot_get_pps_voltage`、`iot_get_pps_current`、<span style="color:#c62828">🔴 `iot_get_pps_min_voltage`</span>、<span style="color:#c62828">🔴 `iot_get_pps_max_voltage`</span>、<span style="color:#c62828">🔴 `iot_get_pps_min_current`</span>、<span style="color:#c62828">🔴 `iot_get_pps_max_current`</span>、<span style="color:#c62828">🔴 `iot_uart_send_pps`</span> | 查询与支持/范围已和两种输入电源、CC 屏幕对照。`is_on` 在固定档位页面也为 1；`voltage/current` 当前值有异常，暂不标红。 |
+| PPS | `iot_get_pps_is_on`、🔴 `iot_get_pps_is_support`、`iot_get_pps_voltage`、`iot_get_pps_current`、🔴 `iot_get_pps_min_voltage`、🔴 `iot_get_pps_max_voltage`、🔴 `iot_get_pps_min_current`、🔴 `iot_get_pps_max_current`、🔴 `iot_uart_send_pps` | 查询与支持/范围已和两种输入电源、CC 屏幕对照。`is_on` 在固定档位页面也为 1；`voltage/current` 当前值有异常，暂不标红。 |
 | 回复/诊断 | `iot_get_update_msg`、`iot_get_set_reply`、`iot_get_test_reply`、`iot_check_device`、`iot_check_power_test` | `iot_get_set_reply(0..5)` 在已收到设置回复 `6` 后读到全零，含义未解；其它接口未完成实测，不能从名称推断安全性或返回码。 |
-| 发送/控制 | `iot_uart_send`、<span style="color:#c62828">🔴 `iot_uart_send_initial`</span>、<span style="color:#c62828">🔴 `iot_uart_send_get_version`</span>、`iot_uart_send_update`、<span style="color:#c62828">🔴 `iot_uart_send_set`</span>、`iot_uart_send_set_fix`、`iot_uart_send_test`、`iot_uart_send_battery_voltages`、`iot_uart_send_monitor_data`、`iot_uart_send_other` | 初始化、版本查询和 CC PPS 范围内设置已实测。`iot_uart_send_set` 的电压变化经采样对照；限流尚未负载验证。其它发送接口未调用。 |
+| 发送/控制 | `iot_uart_send`、🔴 `iot_uart_send_initial`、🔴 `iot_uart_send_get_version`、`iot_uart_send_update`、🔴 `iot_uart_send_set`、`iot_uart_send_set_fix`、`iot_uart_send_test`、`iot_uart_send_battery_voltages`、`iot_uart_send_monitor_data`、`iot_uart_send_other` | 初始化、版本查询和 CC PPS 范围内设置已实测。`iot_uart_send_set` 的电压变化经采样对照；限流尚未负载验证。其它发送接口未调用。 |
 
 ## ABI 与兼容性注意
 
