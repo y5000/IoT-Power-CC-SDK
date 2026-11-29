@@ -3,7 +3,7 @@ unit MainForm;
 interface
 
 uses Windows, Messages, SysUtils, Classes, SyncObjs, Math, Forms, Controls, StdCtrls,
-  ExtCtrls, Graphics, CCWinUSB;
+  ExtCtrls, ComCtrls, Graphics, CCWinUSB;
 
 type
   TBucket = record
@@ -53,8 +53,10 @@ type
     FStore: TSampleStore;
     FWorker: TSamplerThread;
     FTimer: TTimer;
-    FToolbar, FSidebar, FChartPanel: TPanel;
-    FDevice, FWindow: TComboBox;
+    FToolbar, FSidebar, FChartPanel, FControlsPanel: TPanel;
+    FDevice: TComboBox;
+    FWindowSlider, FRefreshSlider: TTrackBar;
+    FWindowCaption, FRefreshCaption: TLabel;
     FRefresh, FConnect, FDisconnect: TButton;
     FStatus, FCounts: TStaticText;
     FVLabel, FCLabel, FPLabel: TLabel;
@@ -69,6 +71,8 @@ type
     procedure DisconnectClick(Sender: TObject);
     procedure Tick(Sender: TObject);
     procedure PaintChart(Sender: TObject);
+    procedure WindowSliderChange(Sender: TObject);
+    procedure RefreshSliderChange(Sender: TObject);
     procedure ResizeWindow(Sender: TObject);
     procedure Closing(Sender: TObject; var Action: TCloseAction);
     function ShowValue(Value: Double; Kind: Integer): string;
@@ -245,6 +249,7 @@ begin
   inherited CreateNew(AOwner);
   Caption := 'IoT Power CC - Delphi 7 direct WinUSB';
   Width := 1150; Height := 720;
+  Constraints.MinWidth := 760; Constraints.MinHeight := 430;
   Position := poScreenCenter;
   Color := $00F7F4F0;
   Font.Name := 'Segoe UI'; Font.Size := 10;
@@ -267,12 +272,6 @@ begin
   FDisconnect := TButton.Create(Self); FDisconnect.Parent := FToolbar;
   FDisconnect.Caption := 'Disconnect'; FDisconnect.SetBounds(440, 41, 92, 25);
   FDisconnect.OnClick := DisconnectClick;
-  MakeLabel(FToolbar, 'Window', 553, 47, 9, clBlack);
-  FWindow := TComboBox.Create(Self); FWindow.Parent := FToolbar;
-  FWindow.Style := csDropDownList; FWindow.SetBounds(609, 42, 91, 23);
-  FWindow.Items.Add('10 s'); FWindow.Items.Add('30 s'); FWindow.Items.Add('60 s');
-  FWindow.ItemIndex := 2;
-
   FSidebar := TPanel.Create(Self); FSidebar.Parent := Self;
   FSidebar.Align := alLeft; FSidebar.Width := 248;
   FSidebar.BevelOuter := bvNone; FSidebar.Color := clWhite;
@@ -288,6 +287,19 @@ begin
   FChartPanel := TPanel.Create(Self); FChartPanel.Parent := Self;
   FChartPanel.Align := alClient; FChartPanel.BevelOuter := bvNone;
   FChartPanel.Color := clWhite;
+  FControlsPanel := TPanel.Create(Self); FControlsPanel.Parent := FChartPanel;
+  FControlsPanel.Align := alBottom; FControlsPanel.Height := 96;
+  FControlsPanel.BevelOuter := bvNone; FControlsPanel.Color := clWhite;
+  FWindowCaption := MakeLabel(FControlsPanel, 'Window: 60 s', 18, 11, 9, clGray);
+  FWindowSlider := TTrackBar.Create(Self); FWindowSlider.Parent := FControlsPanel;
+  FWindowSlider.SetBounds(170, 2, 550, 40);
+  FWindowSlider.Min := 10; FWindowSlider.Max := 60;
+  FWindowSlider.Position := 60; FWindowSlider.Frequency := 10;
+  FRefreshCaption := MakeLabel(FControlsPanel, 'Refresh: 10 Hz', 18, 56, 9, clGray);
+  FRefreshSlider := TTrackBar.Create(Self); FRefreshSlider.Parent := FControlsPanel;
+  FRefreshSlider.SetBounds(170, 47, 550, 40);
+  FRefreshSlider.Min := 2; FRefreshSlider.Max := 20;
+  FRefreshSlider.Position := 10; FRefreshSlider.Frequency := 2;
   FStatus := TStaticText.Create(Self); FStatus.Parent := FChartPanel;
   FStatus.SetBounds(18, 12, 620, 21);
   FStatus.Font.Name := 'Segoe UI'; FStatus.Font.Size := 10;
@@ -303,11 +315,14 @@ begin
   FLastChartPackets := High(Cardinal);
   FLastChartWindow := -1;
   FChart := TChartSurface.Create(Self); FChart.Parent := FChartPanel;
-  FChart.SetBounds(10, 62, FChartPanel.Width - 20, FChartPanel.Height - 72);
+  FChart.SetBounds(10, 62, FChartPanel.Width - 20,
+    FChartPanel.Height - FControlsPanel.Height - 72);
   FChart.OnDraw := PaintChart;
 
   FTimer := TTimer.Create(Self); FTimer.Interval := 100;
   FTimer.OnTimer := Tick; FTimer.Enabled := True;
+  FWindowSlider.OnChange := WindowSliderChange;
+  FRefreshSlider.OnChange := RefreshSliderChange;
   OnResize := ResizeWindow;
   OnClose := Closing;
   RefreshClick(nil);
@@ -332,16 +347,31 @@ procedure TMainWindow.ResizeWindow(Sender: TObject);
 begin
   if FChart <> nil then
     FChart.SetBounds(10, 62, Max(100, FChartPanel.ClientWidth - 20),
-      Max(100, FChartPanel.ClientHeight - 72));
+      Max(100, FChartPanel.ClientHeight - FControlsPanel.Height - 72));
+  if FWindowSlider <> nil then
+  begin
+    FWindowSlider.Width := Max(100, FControlsPanel.ClientWidth - 188);
+    FRefreshSlider.Width := FWindowSlider.Width;
+  end;
 end;
 
 function TMainWindow.WindowSeconds: Integer;
 begin
-  case FWindow.ItemIndex of
-    0: Result := 10;
-    1: Result := 30;
-  else Result := 60;
-  end;
+  Result := FWindowSlider.Position;
+end;
+
+procedure TMainWindow.WindowSliderChange(Sender: TObject);
+begin
+  FWindowCaption.Caption := Format('Window: %d s', [WindowSeconds]);
+  FLastChartWindow := WindowSeconds;
+  FChart.Invalidate;
+end;
+
+procedure TMainWindow.RefreshSliderChange(Sender: TObject);
+begin
+  FTimer.Interval := 1000 div FRefreshSlider.Position;
+  FRefreshCaption.Caption := Format('Refresh: %d Hz (~%d ms)',
+    [FRefreshSlider.Position, FTimer.Interval]);
 end;
 
 procedure TMainWindow.RefreshClick(Sender: TObject);
