@@ -112,7 +112,11 @@ private:
         try {
             device_.OpenConnection(id);
             device_.QueryPps();
-            SetStatus(L"正在采集 " + id);
+            SetStatus(L"已连接，等待设备数据 " + id);
+            const ULONGLONG connectedAt = GetTickCount64();
+            ULONGLONG lastInitialRetry = connectedAt;
+            bool receivedSample = false;
+            bool receivedStatus = false;
             bool waitingSetReply = false;
             bool gotSetReply = false;
             std::uint16_t targetVoltage = 0;
@@ -152,6 +156,21 @@ private:
                 }
                 uint8_t result = device_.ParseNext();
                 if (result == 255) throw std::runtime_error("WinUSB device disconnected or read failed");
+                if (result == 4) receivedStatus = true;
+                if (result == 1 && !receivedSample) {
+                    receivedSample = true;
+                    SetStatus(L"正在采集 " + id);
+                }
+                if (!receivedSample && GetTickCount64() - lastInitialRetry >= 3000 &&
+                    GetTickCount64() - connectedAt < 9000) {
+                    device_.QueryStatus();
+                    device_.QueryPps();
+                    lastInitialRetry = GetTickCount64();
+                }
+                if (!receivedSample && GetTickCount64() - connectedAt >= 9000)
+                    throw std::runtime_error(receivedStatus ?
+                        "USB connected, status received, but no samples in 9 seconds" :
+                        "USB connected, but no status or samples in 9 seconds; check CC power and USB link");
                 if (result == 8) {
                     std::lock_guard<std::mutex> lock(mutex_);
                     values_.pps = device_.Pps();

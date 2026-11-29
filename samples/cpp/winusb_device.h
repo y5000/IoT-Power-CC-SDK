@@ -26,6 +26,7 @@ public:
     void OpenConnection(const std::wstring& id);
     void CloseConnection();
     std::uint8_t ParseNext(); // 1 samples, 4 status, 6 set reply, 8 PPS, 0 none, 255 error
+    void QueryStatus();
     void QueryPps();
     void SetPps(std::uint16_t voltageMv, std::uint16_t currentMa);
     void SetPdEnabled(bool enabled);

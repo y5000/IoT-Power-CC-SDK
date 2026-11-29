@@ -131,6 +131,8 @@ void Device::SendStatusQuery() {
     SendPacket(query);
 }
 
+void Device::QueryStatus() { SendStatusQuery(); }
+
 void Device::QueryPps() {
     std::array<UCHAR, 64> query{};
     query[0] = 0x55; query[1] = 0xaa; query[2] = 0x40; query[3] = 0x08;
