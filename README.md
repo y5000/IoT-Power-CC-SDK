@@ -4,6 +4,18 @@
 
 更新日期：2026-11-30。本文档汇总前次会话中的实机截图与本机文件复核结果。研究对象是本仓库根目录（`.`）中的现有文件，未把第三方程序当作本项目源代码。
 
+## 下载与版本状态
+
+[v0.2.0-beta.1 测试版与 Windows 便携包](https://github.com/y5000/IoT-Power-CC-SDK/releases/tag/v0.2.0-beta.1)：解压后直接运行对应 EXE，目标电脑需有 CC 的 WinUSB 驱动。便携包不含原厂 DLL、客户端或第三方专有程序。
+
+| 版本 | 系统与界面 | 已实现能力 | 验证边界 |
+| --- | --- | --- | --- |
+| [C++](samples/cpp/README.md) | Windows x64，原生桌面窗口 | 直接 WinUSB 采样、曲线、读数平均、PD 开关、PPS 查询与设定 | 采样和空载 PD 开关已实测；PPS 调压已实测，限流精度未验证；红框控件闪烁修复已由用户确认 |
+| [Delphi 7](samples/delphi7/README.md) | Windows x86，在 x64 Windows 上通过 WOW64 运行 | 直接 WinUSB 采样、曲线、读数平均、PD 开关、PPS 查询与设定 | 只读采样已实测；PD/PPS 控件已编译，完整切换及恢复尚未通过实机验收 |
+| [Go](samples/go/README.md) | Windows x64，本地浏览器界面 | 直接 WinUSB 只读采样、电压电流曲线、功率读数 | 构建和代码测试通过；实机读数尚未验收；没有 PD/PPS 控制 |
+
+以上三个版本均不加载 `iot_parser.dll`。PD/PPS 开关研究和实测针对 C++ 与原厂 DLL；Delphi 7 的对应控件目前按实验功能提供。详情见[直接 WinUSB PPS 与 PD 开关实测](references/CC-Direct-PPS.md)。
+
 ## 当前开发版本：C++
 
 **当前主开发版本为 C++。** [C++ 直接 WinUSB 版本](samples/cpp/README.md)现已在本机设备上取得状态校准和 800 点采样帧，电压、电流、功率、曲线及 PPS 查询/调节均不依赖 `iot_parser.dll`。[采样协议](references/CC-Direct-WinUSB.md)和[PPS 调节实测](references/CC-Direct-PPS.md)记录帧布局与验证边界。.NET 与 Python 保留为既有对比样例。
@@ -70,4 +82,4 @@ python app.py
 
 ## Git 与分发边界
 
-本仓库的首次提交只保存研究文档和 `.gitignore`。原厂 DLL、EXE、安装包及采样数据保留在本机，不纳入 Git。仓库已同步至 GitHub；[v0.1.0-beta.1 测试版](https://github.com/y5000/IoT-Power-CC-SDK/releases/tag/v0.1.0-beta.1)仅发布本项目自行构建的 C++ 便携包，不包含第三方专有二进制。第三方程序的再分发授权尚未确认。
+原厂 DLL、EXE、安装包及采样数据保留在本机，不纳入 Git 或 Release。仓库与自主构建的便携包同步至 GitHub；第三方程序的再分发授权尚未确认。
