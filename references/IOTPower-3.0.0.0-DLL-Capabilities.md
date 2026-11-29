@@ -42,7 +42,7 @@
 | 其它测量或输出缓存 | `iot_get_total_wattage`、`iot_get_out_data_range`、`iot_get_out_data`、`iot_get_out_res_current_200ua`、`iot_get_out_res_current_2ma`、`iot_get_out_res_current_200ma`、`iot_get_out_res_current_2a`、`iot_get_reg_cmd` | getter 当前值已读，全部为零；名称提示输出档位、累计量或寄存器，未证实含义及单位。`out_data` 反汇编显示 32 个 `uint16` 槽。 |
 | PPS | 🔴 `iot_get_pps_is_on`、🔴 `iot_get_pps_is_support`、`iot_get_pps_voltage`、`iot_get_pps_current`、🔴 `iot_get_pps_min_voltage`、🔴 `iot_get_pps_max_voltage`、🔴 `iot_get_pps_min_current`、🔴 `iot_get_pps_max_current`、🔴 `iot_uart_send_pps` | 查询与支持/范围已和两种输入电源、CC 屏幕对照。`is_on` 在本轮 PD 开关切换中与电压变化一致；固定档位页面也可为 1，因此它不是当前屏幕模式标志。`voltage/current` 当前值有异常，暂不标红。 |
 | 回复/诊断 | `iot_get_update_msg`、`iot_get_set_reply`、`iot_get_test_reply`、`iot_check_device`、`iot_check_power_test` | `iot_get_set_reply(0..5)` 在已收到设置回复 `6` 后读到全零，含义未解；其它接口未完成实测，不能从名称推断安全性或返回码。 |
-| 发送/控制 | `iot_uart_send`、🔴 `iot_uart_send_initial`、🔴 `iot_uart_send_get_version`、`iot_uart_send_update`、🔴 `iot_uart_send_set`、`iot_uart_send_set_fix`、`iot_uart_send_test`、`iot_uart_send_battery_voltages`、`iot_uart_send_monitor_data`、`iot_uart_send_other` | 初始化、版本查询、CC PPS 范围内设置和空载 PD 开关已实测。`iot_uart_send_set` 的输出变化经状态回读和采样对照；限流尚未负载验证。其它发送接口未调用。 |
+| 发送/控制 | `iot_uart_send`、🔴 `iot_uart_send_initial`、🔴 `iot_uart_send_get_version`、`iot_uart_send_update`、🔴 `iot_uart_send_set`、`iot_uart_send_set_fix`、`iot_uart_send_test`、`iot_uart_send_battery_voltages`、`iot_uart_send_monitor_data`、`iot_uart_send_other` | 初始化、版本查询、CC PPS 范围内设置和空载 PD 开关已实测。`iot_uart_send_set_fix` 已静态定位为原厂校准脚本的 8 参数写入入口和 `0x09` 发送帧，**尚未实机调用**，故不标红；详见[校准研究](CC-Calibration-Research.md)。其它发送接口未调用。 |
 
 ## ABI 与兼容性注意
 

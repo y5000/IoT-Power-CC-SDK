@@ -80,6 +80,7 @@ python app.py
 - [ResourceMonitor WinUSB 通信研究](references/ResourceMonitor-USB-Protocol.md)：第三方源码中的枚举、端点查询及 64 字节发送帧，与本机 DLL 实测分开记录。
 - [直接 WinUSB 采样协议](references/CC-Direct-WinUSB.md)：本机端点、状态回复、3212 字节采样帧、校准换算及 C++ 脱离 DLL 的验收范围。
 - [直接 WinUSB PPS 与 PD 开关实测](references/CC-Direct-PPS.md)：PPS 查询、调压、越界请求，以及 C++ 不加载 DLL 的空载 PD 关闭/开启/恢复测试。
+- [原厂 CC 校准脚本与写入协议研究](references/CC-Calibration-Research.md)：八点校准流程、`apiSetError` 调用链、静态定位的 `0x09` 写入帧，以及尚未实机验证的持久化与恢复边界。
 - [后续待办](TODO.md)：尚需复测和核实的项目。
 
 ## Git 与分发边界
