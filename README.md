@@ -8,7 +8,7 @@
 
 **当前主开发版本为 C++。** [C++ 直接 WinUSB 版本](samples/cpp/README.md)现已在本机设备上取得状态校准和 800 点采样帧，电压、电流、功率、曲线及 PPS 查询/调节均不依赖 `iot_parser.dll`。[采样协议](references/CC-Direct-WinUSB.md)和[PPS 调节实测](references/CC-Direct-PPS.md)记录帧布局与验证边界。.NET 与 Python 保留为既有对比样例。
 
-双击 `start-cpp-sample.bat`，使用本机便携式 Clang 工具链构建并打开 Win32/GDI 桌面程序。无需开发工具可使用 [Windows x64 便携包](dist/IoTPowerCC-Cpp-Win64.zip)。连接后软件查询 PPS 范围；用户确认 CC 已开启 PD/PPS 后，可在范围内输入 mV/mA 并应用。软件显示设备回复和实测电压；不提供关闭输出操作，也不发送 ResourceMonitor 的 `0xF0` 指令。
+双击 `start-cpp-sample.bat`，使用本机便携式 Clang 工具链构建并打开 Win32/GDI 桌面程序。无需开发工具可使用 [Windows x64 便携包](dist/IoTPowerCC-Cpp-Win64.zip)。连接后软件回读 PD 状态与 PPS 范围，提供 PD 开启/关闭按钮；切换前必须确认输出端空载。PPS 范围有效、PD 已开启时可输入 mV/mA 并应用，软件显示设备回复和实测电压；不发送 ResourceMonitor 的 `0xF0` 指令。
 
 **Go 对比样例：**双击 `start-go-sample.bat`，在默认浏览器打开本机界面。它直接通过 WinUSB 读取采样数据，显示电压、电流、功率和双刻度曲线。范围与验证状态见 [Go 样例说明](samples/go/README.md)。
 
@@ -59,11 +59,11 @@ python app.py
 - [接口与兼容性](docs/接口与兼容性.md)：已观察到的 API、版本差异和 LuatPower 限制。
 - [IOTPower 3.0.0.0 原始 DLL 能力研究](references/IOTPower-3.0.0.0-DLL-Capabilities.md)：58 个导出，以 🔴 标记已确认用途的 API，并汇总采样、版本、PPS 设置与未验证接口边界。
 - [原厂 DLL 的 CC PD/PPS 设置实测](references/CC-PD-DLL-Test.md)：当前电源下的 PPS 查询、5 V/9 V 设置请求、回复与实际电压对照。
-- [原厂客户端 PD 开关调用链与空载实测](references/CC-PD-DLL-Test.md#pd-开关实测2026-11-30)：按钮实际调用 `iot_uart_send_set(2000,0,3300,on)`；本机验证关闭、重新开启及恢复原先 7 V/200 mA 设定。当前 C++ 界面尚未提供 PD 开关。
+- [原厂客户端 PD 开关调用链与空载实测](references/CC-PD-DLL-Test.md#pd-开关实测2026-11-30)：按钮实际调用 `iot_uart_send_set(2000,0,3300,on)`；本机验证关闭、重新开启及恢复原先 7 V/200 mA 设定。C++ 界面现已提供 PD 开关与状态回读。
 - [原厂 DLL 通用状态 getter 的 CC 实测](references/CC-DLL-Generic-Getters.md)：11 个状态/显示字段在 5 V、12 V、页面切换条件下的读数与适用边界。
 - [ResourceMonitor WinUSB 通信研究](references/ResourceMonitor-USB-Protocol.md)：第三方源码中的枚举、端点查询及 64 字节发送帧，与本机 DLL 实测分开记录。
 - [直接 WinUSB 采样协议](references/CC-Direct-WinUSB.md)：本机端点、状态回复、3212 字节采样帧、校准换算及 C++ 脱离 DLL 的验收范围。
-- [直接 WinUSB PPS 与 PD 开关实测](references/CC-Direct-PPS.md)：PPS 查询、调压、越界请求，以及 C++ 不加载 DLL 的空载 PD 关闭/开启/恢复测试。图形界面尚未提供 PD 开关。
+- [直接 WinUSB PPS 与 PD 开关实测](references/CC-Direct-PPS.md)：PPS 查询、调压、越界请求，以及 C++ 不加载 DLL 的空载 PD 关闭/开启/恢复测试。
 - [后续待办](TODO.md)：尚需复测和核实的项目。
 
 ## Git 与分发边界

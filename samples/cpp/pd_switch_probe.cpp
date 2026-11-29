@@ -74,15 +74,18 @@ void SetAndWait(Device& device, bool on) {
 
 int main(int argc, char** argv) {
     const bool cycle = argc == 2 && std::string(argv[1]) == "--cycle";
+    const bool cycleFive = argc == 2 && std::string(argv[1]) == "--cycle-5v";
     if (argc == 2 && std::string(argv[1]) == "--help") {
         std::cout << "IoTPowerPdProbe is a console diagnostic, not a GUI.\n"
                   << "No arguments: read-only status and voltage.\n"
                   << "--cycle: toggle PD off/on and restore the original setpoint; "
-                     "use only with the CC output unloaded.\n";
+                     "use only with the CC output unloaded.\n"
+                  << "--cycle-5v: for a measured 5 V baseline with invalid setpoint fields; "
+                     "toggle off/on and verify the measured voltage returns to 5 V.\n";
         return 0;
     }
-    if (argc > 2 || (argc == 2 && !cycle)) {
-        std::cerr << "Usage: IoTPowerPdProbe [--cycle]\n";
+    if (argc > 2 || (argc == 2 && !cycle && !cycleFive)) {
+        std::cerr << "Usage: IoTPowerPdProbe [--cycle|--cycle-5v]\n";
         return 2;
     }
     try {
@@ -94,11 +97,14 @@ int main(int argc, char** argv) {
         device.OpenConnection(target);
         const auto baselineV = SampleVoltage(device, "baseline", 3);
         const auto baseline = Query(device, "baseline");
-        if (!cycle) return 0;
-        if (!baseline.on || !baseline.supported || baselineV < 2.0 ||
-            baseline.voltageMv < baseline.minVoltageMv || baseline.voltageMv > baseline.maxVoltageMv ||
-            baseline.currentMa < baseline.minCurrentMa || baseline.currentMa > baseline.maxCurrentMa ||
-            std::abs(baselineV - baseline.voltageMv / 1000.0) > 1.0)
+        if (!cycle && !cycleFive) return 0;
+        const bool validSetpoint = baseline.voltageMv >= baseline.minVoltageMv &&
+            baseline.voltageMv <= baseline.maxVoltageMv &&
+            baseline.currentMa >= baseline.minCurrentMa && baseline.currentMa <= baseline.maxCurrentMa &&
+            std::abs(baselineV - baseline.voltageMv / 1000.0) <= 1.0;
+        if (!baseline.on || !baseline.supported ||
+            (cycle && !validSetpoint) ||
+            (cycleFive && (baselineV < 4.5 || baselineV > 5.6)))
             throw std::runtime_error("Baseline state/setpoint invalid; refusing PD cycle");
 
         bool mayHaveChangedOutput = false;
@@ -116,13 +122,15 @@ int main(int argc, char** argv) {
             if (!on.on || onV < 2.0)
                 throw std::runtime_error("On state not confirmed by query and voltage");
 
-            std::cout << "RESTORE " << baseline.voltageMv << "mV/" << baseline.currentMa << "mA\n";
-            device.SetPps(baseline.voltageMv, baseline.currentMa);
-            if (!WaitFor(device, 6)) throw std::runtime_error("No restore set reply");
+            if (cycle) {
+                std::cout << "RESTORE " << baseline.voltageMv << "mV/" << baseline.currentMa << "mA\n";
+                device.SetPps(baseline.voltageMv, baseline.currentMa);
+                if (!WaitFor(device, 6)) throw std::runtime_error("No restore set reply");
+            }
             const auto restoredV = SampleVoltage(device, "restored");
             const auto restored = Query(device, "restored");
-            if (!restored.on || restored.voltageMv != baseline.voltageMv ||
-                restored.currentMa != baseline.currentMa || std::abs(restoredV - baselineV) > 1.0)
+            if (!restored.on || (cycle && (restored.voltageMv != baseline.voltageMv ||
+                restored.currentMa != baseline.currentMa)) || std::abs(restoredV - baselineV) > 1.0)
                 throw std::runtime_error("Restored state/setpoint could not be confirmed");
             mayHaveChangedOutput = false;
             std::cout << "RESTORE_CONFIRMED\n";
@@ -131,8 +139,10 @@ int main(int argc, char** argv) {
                 std::cerr << "Attempting to restore initial ON state and setpoint\n";
                 try {
                     SetAndWait(device, true);
-                    device.SetPps(baseline.voltageMv, baseline.currentMa);
-                    WaitFor(device, 6);
+                    if (cycle) {
+                        device.SetPps(baseline.voltageMv, baseline.currentMa);
+                        WaitFor(device, 6);
+                    }
                     SampleVoltage(device, "recovery");
                     Query(device, "recovery");
                 } catch (const std::exception& error) {
