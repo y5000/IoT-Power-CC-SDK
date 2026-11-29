@@ -2,13 +2,15 @@
 
 研究整理与自主样例开发：ChatGPT。原厂程序、DLL 及所引第三方项目的权利归各自权利人所有。
 
-更新日期：2026-11-28。本文档汇总前次会话中的实机截图与本机文件复核结果。研究对象是本仓库根目录（`.`）中的现有文件，未把第三方程序当作本项目源代码。
+更新日期：2026-11-30。本文档汇总前次会话中的实机截图与本机文件复核结果。研究对象是本仓库根目录（`.`）中的现有文件，未把第三方程序当作本项目源代码。
 
 ## 当前开发版本：C++
 
 **当前主开发版本为 C++。** [C++ 直接 WinUSB 版本](samples/cpp/README.md)现已在本机设备上取得状态校准和 800 点采样帧，电压、电流、功率、曲线及 PPS 查询/调节均不依赖 `iot_parser.dll`。[采样协议](references/CC-Direct-WinUSB.md)和[PPS 调节实测](references/CC-Direct-PPS.md)记录帧布局与验证边界。.NET 与 Python 保留为既有对比样例。
 
 双击 `start-cpp-sample.bat`，使用本机便携式 Clang 工具链构建并打开 Win32/GDI 桌面程序。无需开发工具可使用 [Windows x64 便携包](dist/IoTPowerCC-Cpp-Win64.zip)。连接后软件回读 PD 状态与 PPS 范围，提供 PD 开启/关闭按钮；切换前必须确认输出端空载。PPS 范围有效、PD 已开启时可输入 mV/mA 并应用，软件显示设备回复和实测电压；不发送 ResourceMonitor 的 `0xF0` 指令。
+
+[Delphi 7 Win32 样例](samples/delphi7/README.md)与 C++ 样例现已互相补齐主要界面能力：两边都有六档读数平均、四档纵轴、10–60 秒时间窗口、每秒 1–20 帧刷新、PD 开关、PPS 查询与设定，以及启动无采样时的有限自动重连。C++ 的 PD/PPS 路径已有独立空载实测；Delphi 新增的 PD/PPS 控件已编译，完整切换及恢复尚未通过实机验收，详见各自说明。两者都直接使用 WinUSB，不依赖原厂 DLL。
 
 **Go 对比样例：**双击 `start-go-sample.bat`，在默认浏览器打开本机界面。它直接通过 WinUSB 读取采样数据，显示电压、电流、功率和双刻度曲线。范围与验证状态见 [Go 样例说明](samples/go/README.md)。
 

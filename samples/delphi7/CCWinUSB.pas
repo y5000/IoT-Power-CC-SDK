@@ -14,6 +14,12 @@ type
     Current: array[0..CCPointCount - 1] of Double; // amperes
   end;
 
+  TCCPpsInfo = record
+    OnState, Supported: Boolean;
+    VoltageMv, CurrentMa, MinVoltageMv, MaxVoltageMv,
+      MinCurrentMa, MaxCurrentMa: Word;
+  end;
+
   TCCDevice = class
   private
     FFile: THandle;
@@ -22,6 +28,8 @@ type
     FPending: array of Byte;
     FCalibration: array[0..7] of Single;
     FCalibrated: Boolean;
+    FPps: TCCPpsInfo;
+    FPpsValid, FNewPps, FSetReply: Boolean;
     procedure Transfer(IsRead: Boolean; Buffer: Pointer; Capacity: Cardinal;
       var Transferred: Cardinal);
     procedure Append(const Buffer; Count: Cardinal);
@@ -34,6 +42,15 @@ type
     procedure Open(const ID: string);
     procedure Close;
     function ReadNext(var Frame: TCCSampleFrame): Boolean;
+    procedure QueryStatus;
+    procedure QueryPps;
+    procedure SetPps(VoltageMv, CurrentMa: Word);
+    procedure SetPdEnabled(Enabled: Boolean);
+    function TakeSetReply: Boolean;
+    function TakePpsReply: Boolean;
+    property Pps: TCCPpsInfo read FPps;
+    property PpsValid: Boolean read FPpsValid;
+    property Calibrated: Boolean read FCalibrated;
   end;
 
 implementation
@@ -194,6 +211,8 @@ begin
   if FFile <> INVALID_HANDLE_VALUE then begin CloseHandle(FFile); FFile := INVALID_HANDLE_VALUE; end;
   FInPipe := 0; FOutPipe := 0;
   FCalibrated := False;
+  FillChar(FPps, SizeOf(FPps), 0);
+  FPpsValid := False; FNewPps := False; FSetReply := False;
   SetLength(FPending, 0);
 end;
 
@@ -250,7 +269,7 @@ end;
 procedure TCCDevice.Open(const ID: string);
 var List: TStringList; I, Index: Integer; Path: WideString;
     Descriptor: array[0..8] of Byte; Pipe: TPipeInfo;
-    Timeout: Cardinal; Query: array[0..63] of Byte; Written: Cardinal;
+    Timeout: Cardinal;
 begin
   Close;
   List := Paths;
@@ -289,14 +308,67 @@ begin
     if not WinUsb_SetPipePolicy(FUSB, FInPipe, PIPE_TRANSFER_TIMEOUT,
       SizeOf(Timeout), @Timeout) then
       raise Exception.Create('WinUsb_SetPipePolicy failed');
-    FillChar(Query, SizeOf(Query), 0);
-    Query[0] := $55; Query[1] := $AA; Query[2] := $40; Query[3] := $04;
-    Query[62] := $0A; Query[63] := $0D;
-    Transfer(False, @Query[0], SizeOf(Query), Written);
+    QueryStatus;
   except
     Close;
     raise;
   end;
+end;
+
+procedure TCCDevice.QueryStatus;
+var Query: array[0..63] of Byte; Written: Cardinal;
+begin
+  FillChar(Query, SizeOf(Query), 0);
+  Query[0] := $55; Query[1] := $AA; Query[2] := $40; Query[3] := $04;
+  Query[62] := $0A; Query[63] := $0D;
+  Transfer(False, @Query[0], SizeOf(Query), Written);
+end;
+
+procedure TCCDevice.QueryPps;
+var Query: array[0..63] of Byte; Written: Cardinal;
+begin
+  FillChar(Query, SizeOf(Query), 0);
+  Query[0] := $55; Query[1] := $AA; Query[2] := $40; Query[3] := $08;
+  Query[62] := $0A; Query[63] := $0D;
+  Transfer(False, @Query[0], SizeOf(Query), Written);
+end;
+
+procedure TCCDevice.SetPps(VoltageMv, CurrentMa: Word);
+var Query: array[0..63] of Byte; Written: Cardinal;
+begin
+  FillChar(Query, SizeOf(Query), 0);
+  Query[0] := $55; Query[1] := $AA; Query[2] := $40; Query[3] := $06;
+  Query[4] := 1;
+  Query[5] := Byte(VoltageMv); Query[6] := Byte(VoltageMv shr 8);
+  Query[7] := Byte(CurrentMa); Query[8] := Byte(CurrentMa shr 8);
+  Query[62] := $0A; Query[63] := $0D;
+  FSetReply := False;
+  Transfer(False, @Query[0], SizeOf(Query), Written);
+end;
+
+procedure TCCDevice.SetPdEnabled(Enabled: Boolean);
+var Query: array[0..63] of Byte; Written: Cardinal;
+begin
+  FillChar(Query, SizeOf(Query), 0);
+  Query[0] := $55; Query[1] := $AA; Query[2] := $40; Query[3] := $06;
+  if Enabled then Query[4] := 1;
+  Query[5] := $E4; Query[6] := $0C; // 3300 mV
+  Query[7] := $D0; Query[8] := $07; // 2000 mA
+  Query[62] := $0A; Query[63] := $0D;
+  FSetReply := False;
+  Transfer(False, @Query[0], SizeOf(Query), Written);
+end;
+
+function TCCDevice.TakeSetReply: Boolean;
+begin
+  Result := FSetReply;
+  FSetReply := False;
+end;
+
+function TCCDevice.TakePpsReply: Boolean;
+begin
+  Result := FNewPps;
+  FNewPps := False;
 end;
 
 procedure TCCDevice.Append(const Buffer; Count: Cardinal);
@@ -356,6 +428,27 @@ begin
           if FCalibration[I * 2] <= 0 then
             raise Exception.Create('Invalid calibration slope');
         FCalibrated := True;
+        Drop(Size);
+        Continue;
+      end;
+      if (Size = 64) and (FPending[4] = $08) and (FPending[5] = $04) then
+      begin
+        FPps.OnState := FPending[6] <> 0;
+        FPps.Supported := FPending[7] <> 0;
+        FPps.VoltageMv := Read16(@FPending[8]);
+        FPps.CurrentMa := Read16(@FPending[10]);
+        FPps.MinVoltageMv := Read16(@FPending[12]);
+        FPps.MaxVoltageMv := Read16(@FPending[14]);
+        FPps.MinCurrentMa := Read16(@FPending[16]);
+        FPps.MaxCurrentMa := Read16(@FPending[18]);
+        FPpsValid := True;
+        FNewPps := True;
+        Drop(Size);
+        Continue;
+      end;
+      if (Size = 64) and (FPending[4] = $06) and (FPending[5] = $04) then
+      begin
+        FSetReply := True;
         Drop(Size);
         Continue;
       end;

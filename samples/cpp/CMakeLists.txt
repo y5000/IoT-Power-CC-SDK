@@ -5,7 +5,7 @@ add_executable(IoTPowerCppSample WIN32 main.cpp winusb_device.cpp)
 target_compile_features(IoTPowerCppSample PRIVATE cxx_std_17)
 target_compile_options(IoTPowerCppSample PRIVATE -Wall -Wextra)
 target_link_options(IoTPowerCppSample PRIVATE -municode -static)
-target_link_libraries(IoTPowerCppSample PRIVATE setupapi winusb)
+target_link_libraries(IoTPowerCppSample PRIVATE setupapi winusb comctl32)
 
 add_executable(IoTPowerPdProbe pd_switch_probe.cpp winusb_device.cpp)
 target_compile_features(IoTPowerPdProbe PRIVATE cxx_std_17)

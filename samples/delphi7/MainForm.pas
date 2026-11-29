@@ -27,6 +27,12 @@ type
     Voltage, Current, Power: Double;
     Packets, Missing, Duplicate, Reverse: Cardinal;
     Status: string;
+    Pps: TCCPpsInfo;
+    PpsValid: Boolean;
+    PpsStatus, PdStatus: string;
+    PendingCommand: Integer; // 1 query, 2 PPS set, 3 PD on, 4 PD off
+    PendingVoltage, PendingCurrent: Word;
+    ControlBusy: Boolean;
     Running: Boolean;
     constructor Create;
     destructor Destroy; override;
@@ -62,11 +68,15 @@ type
     FStore: TSampleStore;
     FWorker: TSamplerThread;
     FTimer: TTimer;
-    FToolbar, FSidebar, FChartPanel, FControlsPanel: TPanel;
+    FToolbar, FChartPanel, FControlsPanel: TPanel;
+    FSidebar: TScrollBox;
     FDevice, FDisplayMode, FAxisMode: TComboBox;
     FWindowSlider, FRefreshSlider: TTrackBar;
     FWindowCaption, FRefreshCaption: TLabel;
     FRefresh, FConnect, FDisconnect, FAxisEdit: TButton;
+    FPdOn, FPdOff, FPpsQuery, FPpsApply: TButton;
+    FPpsVoltage, FPpsCurrent: TEdit;
+    FPdLabel, FPpsLabel, FPpsRange: TLabel;
     FStatus, FCounts: TStaticText;
     FVLabel, FCLabel, FPLabel: TLabel;
     FVoltage, FCurrent, FPower: TLabel;
@@ -91,6 +101,11 @@ type
     procedure DisplayModeChange(Sender: TObject);
     procedure AxisModeChange(Sender: TObject);
     procedure AxisEditClick(Sender: TObject);
+    procedure PdOnClick(Sender: TObject);
+    procedure PdOffClick(Sender: TObject);
+    procedure PpsQueryClick(Sender: TObject);
+    procedure PpsApplyClick(Sender: TObject);
+    procedure QueueControl(Command: Integer; VoltageMv, CurrentMa: Word);
     procedure ChartMouseWheel(Sender: TObject; Shift: TShiftState;
       WheelDelta: Integer; MousePos: TPoint; var Handled: Boolean);
     procedure ResizeWindow(Sender: TObject);
@@ -154,6 +169,10 @@ begin
     PeakVoltageMax := -1.0E30; PeakCurrentMax := -1.0E30;
     Voltage := 0; Current := 0; Power := 0;
     Packets := 0; Missing := 0; Duplicate := 0; Reverse := 0;
+    FillChar(Pps, SizeOf(Pps), 0); PpsValid := False;
+    PpsStatus := 'Connect to query PPS'; PdStatus := 'PD status pending';
+    PendingCommand := 0; PendingVoltage := 0; PendingCurrent := 0;
+    ControlBusy := False;
     Status := 'Connecting ' + DeviceID;
     Running := True;
   finally Lock.Leave; end;
@@ -190,7 +209,10 @@ procedure TSamplerThread.Execute;
 var Device: TCCDevice; Frame: TCCSampleFrame; Buckets: array[0..7] of TBucket;
     Mean: TPacketMean;
     HasPrevious: Boolean; Previous, Delta, Gap, Offset: Cardinal;
-    SampleOffset: Int64; I, B, N: Integer;
+    SampleOffset: Int64; I, B, N, Command, ActiveCommand, Reconnects: Integer;
+    CommandVoltage, CommandCurrent, TargetVoltage: Word;
+    StartedAt, LastRetry, LastPpsQuery, CommandAt: Cardinal;
+    QueriedPps, HasSample, GotFrame, TargetPdOn, GotSetReply: Boolean;
     V, C, P, VSum, CSum, PSum: Double;
 begin
   Device := TCCDevice.Create;
@@ -198,12 +220,138 @@ begin
   try
     try
       Device.Open(FDeviceID);
+      StartedAt := GetTickCount; LastRetry := StartedAt;
+      LastPpsQuery := StartedAt; CommandAt := 0;
+      QueriedPps := False; HasSample := False; Reconnects := 0;
+      ActiveCommand := 0; TargetVoltage := 0; GotSetReply := False;
       FStore.Lock.Enter;
-      try FStore.Status := 'Sampling ' + FDeviceID;
+      try FStore.Status := 'Connected; waiting for samples ' + FDeviceID;
       finally FStore.Lock.Leave; end;
       while not Terminated do
       begin
-        if not Device.ReadNext(Frame) then Continue;
+        FStore.Lock.Enter;
+        try
+          Command := FStore.PendingCommand;
+          CommandVoltage := FStore.PendingVoltage;
+          CommandCurrent := FStore.PendingCurrent;
+          FStore.PendingCommand := 0;
+        finally FStore.Lock.Leave; end;
+        if Command <> 0 then
+        begin
+          case Command of
+            1: Device.QueryPps;
+            2: Device.SetPps(CommandVoltage, CommandCurrent);
+            3: Device.SetPdEnabled(True);
+            4: Device.SetPdEnabled(False);
+          end;
+          if Command <> 1 then
+          begin
+            ActiveCommand := Command;
+            CommandAt := GetTickCount;
+            GotSetReply := False;
+            if Command = 2 then TargetVoltage := CommandVoltage;
+            TargetPdOn := Command = 3;
+            FStore.Lock.Enter;
+            try
+              if Command = 2 then FStore.PpsStatus := 'PPS request sent; waiting for reply'
+              else FStore.PdStatus := 'PD request sent; checking device state';
+            finally FStore.Lock.Leave; end;
+          end;
+        end;
+        GotFrame := Device.ReadNext(Frame);
+        if Device.Calibrated and not QueriedPps then
+        begin
+          Device.QueryPps;
+          QueriedPps := True;
+          LastPpsQuery := GetTickCount;
+        end;
+        if Device.TakeSetReply then
+        begin
+          GotSetReply := True;
+          Device.QueryPps;
+          LastPpsQuery := GetTickCount;
+          FStore.Lock.Enter;
+          try
+            if ActiveCommand = 2 then
+              FStore.PpsStatus := 'Device replied; checking measured voltage';
+          finally FStore.Lock.Leave; end;
+        end;
+        if Device.TakePpsReply then
+        begin
+          FStore.Lock.Enter;
+          try
+            FStore.Pps := Device.Pps;
+            FStore.PpsValid := True;
+            if CommandAt <> 0 then
+            begin
+              if (ActiveCommand = 3) or (ActiveCommand = 4) then
+              begin
+                if Device.Pps.OnState = TargetPdOn then
+                begin
+                  if TargetPdOn then FStore.PdStatus := 'PD on (device reply)'
+                  else FStore.PdStatus := 'PD off (device reply)';
+                  CommandAt := 0; ActiveCommand := 0;
+                  FStore.ControlBusy := False;
+                end;
+              end;
+            end else if Device.Pps.OnState then FStore.PdStatus := 'PD on (device reply)'
+            else FStore.PdStatus := 'PD off (device reply)';
+            if ActiveCommand <> 2 then
+              if Device.Pps.Supported then FStore.PpsStatus := 'PPS capability received'
+              else FStore.PpsStatus := 'PPS support not reported';
+          finally FStore.Lock.Leave; end;
+        end;
+        if not HasSample then
+        begin
+          if GetTickCount - LastRetry >= 3000 then
+          begin Device.QueryStatus; LastRetry := GetTickCount; end;
+          if GetTickCount - StartedAt >= 9000 then
+          begin
+            if Reconnects >= 2 then
+              raise Exception.Create('No samples after 3 connection attempts');
+            Inc(Reconnects);
+            FStore.Lock.Enter;
+            try
+              FStore.Status := Format('No samples; auto reconnect %d/2', [Reconnects]);
+              FStore.PpsValid := False;
+              FStore.PdStatus := 'PD status pending';
+            finally FStore.Lock.Leave; end;
+            Device.Close; Sleep(200);
+            if Terminated then Break;
+            Device.Open(FDeviceID);
+            StartedAt := GetTickCount; LastRetry := StartedAt;
+            QueriedPps := False; LastPpsQuery := StartedAt;
+            Continue;
+          end;
+        end;
+        if (CommandAt <> 0) and (GetTickCount - CommandAt >= 4000) then
+        begin
+          FStore.Lock.Enter;
+          try
+            FStore.ControlBusy := False;
+            if ActiveCommand = 2 then
+              FStore.PpsStatus := 'PPS voltage not confirmed in time'
+            else FStore.PdStatus := 'PD state not confirmed in time';
+          finally FStore.Lock.Leave; end;
+          CommandAt := 0; ActiveCommand := 0;
+        end;
+        if ((ActiveCommand = 3) or (ActiveCommand = 4)) and
+           (GetTickCount - LastPpsQuery >= 1000) then
+        begin
+          Device.QueryPps;
+          LastPpsQuery := GetTickCount;
+        end;
+        if HasSample and (GetTickCount - LastPpsQuery >= 5000) then
+        begin Device.QueryPps; LastPpsQuery := GetTickCount; end;
+        if not GotFrame then Continue;
+        if not HasSample then
+        begin
+          HasSample := True;
+          FStore.Lock.Enter;
+          try FStore.Status := Format('Sampling %s (auto reconnect %d)',
+              [FDeviceID, Reconnects]);
+          finally FStore.Lock.Leave; end;
+        end;
         Gap := 0;
         if HasPrevious then
         begin
@@ -264,6 +412,19 @@ begin
           FStore.Power := Mean.Power;
           Inc(FStore.Packets);
           Inc(FStore.Missing, Gap);
+          if (ActiveCommand = 2) and
+             (GetTickCount - CommandAt >= 1200) then
+          begin
+            if Abs(Mean.Voltage - TargetVoltage / 1000.0) <=
+               Max(0.5, TargetVoltage / 12500.0) then
+            begin
+              if GotSetReply then
+                FStore.PpsStatus := Format('Device replied; measured %.3f V', [Mean.Voltage])
+              else FStore.PpsStatus := Format('No set reply; measured %.3f V', [Mean.Voltage]);
+            end else FStore.PpsStatus := Format('Target not reached: %.3f V', [Mean.Voltage]);
+            ActiveCommand := 0; CommandAt := 0;
+            FStore.ControlBusy := False;
+          end;
         finally FStore.Lock.Leave; end;
       end;
     except
@@ -340,9 +501,9 @@ begin
   FAxisEdit := TButton.Create(Self); FAxisEdit.Parent := FToolbar;
   FAxisEdit.Caption := 'Set range'; FAxisEdit.SetBounds(810, 7, 84, 25);
   FAxisEdit.Enabled := False; FAxisEdit.OnClick := AxisEditClick;
-  FSidebar := TPanel.Create(Self); FSidebar.Parent := Self;
-  FSidebar.Align := alLeft; FSidebar.Width := 248;
-  FSidebar.BevelOuter := bvNone; FSidebar.Color := clWhite;
+  FSidebar := TScrollBox.Create(Self); FSidebar.Parent := Self;
+  FSidebar.Align := alLeft; FSidebar.Width := 290;
+  FSidebar.BorderStyle := bsNone; FSidebar.Color := clWhite;
   MakeLabel(FSidebar, 'Display', 16, 18, 9, clGray);
   FDisplayMode := TComboBox.Create(Self); FDisplayMode.Parent := FSidebar;
   FDisplayMode.Style := csDropDownList;
@@ -362,7 +523,31 @@ begin
   FPLabel := MakeLabel(FSidebar, 'Power', 16, 244, 10, clGray);
   FPower := MakeLabel(FSidebar, '-- W', 16, 270, 22, $000C79B2);
   MakeLabel(FSidebar, 'Power is not plotted.', 16, 348, 9, clGray);
-  MakeLabel(FSidebar, 'No vendor DLL. Status query only.', 16, 374, 9, clGray);
+  MakeLabel(FSidebar, 'Direct WinUSB; no vendor DLL.', 16, 374, 9, clGray);
+  MakeLabel(FSidebar, 'PD switch', 16, 416, 12, clBlack);
+  FPdLabel := MakeLabel(FSidebar, 'PD status pending', 16, 444, 9, clGray);
+  FPdOn := TButton.Create(Self); FPdOn.Parent := FSidebar;
+  FPdOn.Caption := 'PD on'; FPdOn.SetBounds(16, 470, 120, 28);
+  FPdOn.OnClick := PdOnClick;
+  FPdOff := TButton.Create(Self); FPdOff.Parent := FSidebar;
+  FPdOff.Caption := 'PD off'; FPdOff.SetBounds(146, 470, 120, 28);
+  FPdOff.OnClick := PdOffClick;
+  MakeLabel(FSidebar, 'PPS control', 16, 510, 12, clBlack);
+  MakeLabel(FSidebar, 'Voltage mV', 16, 543, 9, clGray);
+  FPpsVoltage := TEdit.Create(Self); FPpsVoltage.Parent := FSidebar;
+  FPpsVoltage.SetBounds(112, 538, 120, 24); FPpsVoltage.Text := '5000';
+  MakeLabel(FSidebar, 'Current mA', 16, 575, 9, clGray);
+  FPpsCurrent := TEdit.Create(Self); FPpsCurrent.Parent := FSidebar;
+  FPpsCurrent.SetBounds(112, 570, 120, 24); FPpsCurrent.Text := '200';
+  FPpsQuery := TButton.Create(Self); FPpsQuery.Parent := FSidebar;
+  FPpsQuery.Caption := 'Query PPS'; FPpsQuery.SetBounds(16, 607, 112, 28);
+  FPpsQuery.OnClick := PpsQueryClick;
+  FPpsApply := TButton.Create(Self); FPpsApply.Parent := FSidebar;
+  FPpsApply.Caption := 'Apply PPS'; FPpsApply.SetBounds(140, 607, 126, 28);
+  FPpsApply.OnClick := PpsApplyClick;
+  FPpsRange := MakeLabel(FSidebar, 'PPS range pending', 16, 646, 9, clGray);
+  FPpsLabel := MakeLabel(FSidebar, 'Connect to query PPS', 16, 677, 9, clGray);
+  FSidebar.VertScrollBar.Range := 735;
 
   FChartPanel := TPanel.Create(Self); FChartPanel.Parent := Self;
   FChartPanel.Align := alClient; FChartPanel.BevelOuter := bvNone;
@@ -609,6 +794,59 @@ begin
   if FWorker <> nil then FWorker.Terminate;
 end;
 
+procedure TMainWindow.QueueControl(Command: Integer; VoltageMv, CurrentMa: Word);
+begin
+  FStore.Lock.Enter;
+  try
+    if not FStore.Running or FStore.ControlBusy or
+       (FStore.PendingCommand <> 0) then Exit;
+    FStore.PendingCommand := Command;
+    FStore.PendingVoltage := VoltageMv;
+    FStore.PendingCurrent := CurrentMa;
+    if Command <> 1 then FStore.ControlBusy := True;
+  finally FStore.Lock.Leave; end;
+end;
+
+procedure TMainWindow.PdOnClick(Sender: TObject);
+begin
+  if MessageDlg('Disconnect all devices from the CC output before enabling PD. '
+    + 'The output voltage may change. Continue?', mtWarning, [mbYes, mbNo], 0) <> mrYes then Exit;
+  QueueControl(3, 0, 0);
+end;
+
+procedure TMainWindow.PdOffClick(Sender: TObject);
+begin
+  if MessageDlg('Disabling PD interrupts the output. Confirm that the CC output '
+    + 'is unloaded. Continue?', mtWarning, [mbYes, mbNo], 0) <> mrYes then Exit;
+  QueueControl(4, 0, 0);
+end;
+
+procedure TMainWindow.PpsQueryClick(Sender: TObject);
+begin
+  QueueControl(1, 0, 0);
+end;
+
+procedure TMainWindow.PpsApplyClick(Sender: TObject);
+var V, C: Integer; P: TCCPpsInfo; Valid: Boolean;
+begin
+  V := StrToIntDef(FPpsVoltage.Text, -1);
+  C := StrToIntDef(FPpsCurrent.Text, -1);
+  FStore.Lock.Enter;
+  try P := FStore.Pps; Valid := FStore.PpsValid and P.OnState and P.Supported;
+  finally FStore.Lock.Leave; end;
+  if not Valid or (V < P.MinVoltageMv) or (V > P.MaxVoltageMv) or
+     (C < P.MinCurrentMa) or (C > P.MaxCurrentMa) then
+  begin
+    MessageDlg('Enter integer mV and mA within the device-reported PPS range.',
+      mtWarning, [mbOK], 0);
+    Exit;
+  end;
+  if MessageDlg(Format('Request %.3f V / %.3f A? Confirm the CC is in PPS mode '
+    + 'and any downstream device can tolerate the target voltage.',
+    [V / 1000.0, C / 1000.0]), mtWarning, [mbYes, mbNo], 0) <> mrYes then Exit;
+  QueueControl(2, Word(V), Word(C));
+end;
+
 function TMainWindow.ShowValue(Value: Double; Kind: Integer): string;
 var UnitName: string; Display: Double;
 begin
@@ -643,6 +881,8 @@ procedure TMainWindow.Tick(Sender: TObject);
 var Status: string; V, C, P: Double; Packets, Missing,
     Duplicate, Reverse: Cardinal; Running: Boolean;
     Duration, I, Index, N: Integer; Latest, VSum, CSum, PSum: Double;
+    Pps: TCCPpsInfo; PpsValid, Busy, Ready: Boolean;
+    PdStatus, PpsStatus: string;
 begin
   if (FWorker <> nil) and
     (WaitForSingleObject(FWorker.Handle, 0) = WAIT_OBJECT_0) then
@@ -654,6 +894,9 @@ begin
     Packets := FStore.Packets; Missing := FStore.Missing;
     Duplicate := FStore.Duplicate; Reverse := FStore.Reverse;
     Running := FStore.Running;
+    Pps := FStore.Pps; PpsValid := FStore.PpsValid;
+    Busy := FStore.ControlBusy;
+    PdStatus := FStore.PdStatus; PpsStatus := FStore.PpsStatus;
     Duration := DisplaySeconds;
     if (Packets > 0) and (Duration > 0) and (FStore.MeanCount > 0) then
     begin
@@ -690,6 +933,22 @@ begin
   FDisconnect.Enabled := Running;
   FDevice.Enabled := FWorker = nil;
   FRefresh.Enabled := FWorker = nil;
+  FPdLabel.Caption := PdStatus;
+  FPpsLabel.Caption := PpsStatus;
+  if PpsValid and Pps.Supported then
+    FPpsRange.Caption := Format('%d-%d mV / %d-%d mA',
+      [Pps.MinVoltageMv, Pps.MaxVoltageMv, Pps.MinCurrentMa, Pps.MaxCurrentMa])
+  else FPpsRange.Caption := 'PPS range unavailable';
+  Ready := Running and (Packets > 0) and PpsValid and not Busy;
+  FPdOn.Enabled := Ready and not Pps.OnState;
+  FPdOff.Enabled := Ready and Pps.OnState;
+  FPpsQuery.Enabled := Running and not Busy;
+  Ready := Ready and Pps.OnState and Pps.Supported and
+    (Pps.MinVoltageMv > 0) and (Pps.MinVoltageMv <= Pps.MaxVoltageMv) and
+    (Pps.MinCurrentMa > 0) and (Pps.MinCurrentMa <= Pps.MaxCurrentMa);
+  FPpsVoltage.Enabled := Ready;
+  FPpsCurrent.Enabled := Ready;
+  FPpsApply.Enabled := Ready;
   if (Packets <> FLastChartPackets) or
      (WindowSeconds <> FLastChartWindow) then
   begin
