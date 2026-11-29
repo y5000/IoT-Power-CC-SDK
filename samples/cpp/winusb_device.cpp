@@ -139,11 +139,20 @@ void Device::QueryPps() {
 }
 
 void Device::SetPps(std::uint16_t voltageMv, std::uint16_t currentMa) {
-    // CC class 4 branch of IOTPower 3.0.0.0: on, voltage and current
-    // as adjacent little-endian uint16 values. Never send on=0.
+    SendSet(voltageMv, currentMa, true);
+}
+
+void Device::SetPdEnabled(bool enabled) {
+    // Parameters match the vendor client's CC PD toggle. Caller must ensure
+    // the downstream output is unloaded before changing PD state.
+    SendSet(3300, 2000, enabled);
+}
+
+void Device::SendSet(std::uint16_t voltageMv, std::uint16_t currentMa, bool enabled) {
+    // CC class 4: on, voltage and current as adjacent little-endian uint16.
     std::array<UCHAR, 64> query{};
     query[0] = 0x55; query[1] = 0xaa; query[2] = 0x40; query[3] = 0x06;
-    query[4] = 1;
+    query[4] = enabled ? 1 : 0;
     query[5] = static_cast<UCHAR>(voltageMv & 0xff);
     query[6] = static_cast<UCHAR>(voltageMv >> 8);
     query[7] = static_cast<UCHAR>(currentMa & 0xff);

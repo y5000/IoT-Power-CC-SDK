@@ -28,6 +28,7 @@ public:
     std::uint8_t ParseNext(); // 1 samples, 4 status, 6 set reply, 8 PPS, 0 none, 255 error
     void QueryPps();
     void SetPps(std::uint16_t voltageMv, std::uint16_t currentMa);
+    void SetPdEnabled(bool enabled);
     PpsInfo Pps() const { return pps_; }
     std::uint32_t PacketId() const { return packetId_; }
     double Voltage(int index) const { return voltage_.at(index); }
@@ -45,6 +46,7 @@ private:
     std::vector<std::uint8_t> pending_;
 
     void SendStatusQuery();
+    void SendSet(std::uint16_t voltageMv, std::uint16_t currentMa, bool enabled);
     void SendPacket(const std::array<UCHAR, 64>& packet);
     bool Receive();
     std::uint8_t ConsumeFrame();

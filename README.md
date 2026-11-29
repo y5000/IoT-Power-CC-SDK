@@ -63,7 +63,7 @@ python app.py
 - [原厂 DLL 通用状态 getter 的 CC 实测](references/CC-DLL-Generic-Getters.md)：11 个状态/显示字段在 5 V、12 V、页面切换条件下的读数与适用边界。
 - [ResourceMonitor WinUSB 通信研究](references/ResourceMonitor-USB-Protocol.md)：第三方源码中的枚举、端点查询及 64 字节发送帧，与本机 DLL 实测分开记录。
 - [直接 WinUSB 采样协议](references/CC-Direct-WinUSB.md)：本机端点、状态回复、3212 字节采样帧、校准换算及 C++ 脱离 DLL 的验收范围。
-- [直接 WinUSB PPS 协议与实测](references/CC-Direct-PPS.md)：PPS 能力查询、64 字节设置帧、9 V→7 V→9 V 实测及越界请求结果。
+- [直接 WinUSB PPS 与 PD 开关实测](references/CC-Direct-PPS.md)：PPS 查询、调压、越界请求，以及 C++ 不加载 DLL 的空载 PD 关闭/开启/恢复测试。图形界面尚未提供 PD 开关。
 - [后续待办](TODO.md)：尚需复测和核实的项目。
 
 ## Git 与分发边界
