@@ -59,6 +59,7 @@ python app.py
 - [接口与兼容性](docs/接口与兼容性.md)：已观察到的 API、版本差异和 LuatPower 限制。
 - [IOTPower 3.0.0.0 原始 DLL 能力研究](references/IOTPower-3.0.0.0-DLL-Capabilities.md)：58 个导出，以 🔴 标记已确认用途的 API，并汇总采样、版本、PPS 设置与未验证接口边界。
 - [原厂 DLL 的 CC PD/PPS 设置实测](references/CC-PD-DLL-Test.md)：当前电源下的 PPS 查询、5 V/9 V 设置请求、回复与实际电压对照。
+- [原厂客户端 PD 开关调用链与空载实测](references/CC-PD-DLL-Test.md#pd-开关实测2026-11-30)：按钮实际调用 `iot_uart_send_set(2000,0,3300,on)`；本机验证关闭、重新开启及恢复原先 7 V/200 mA 设定。当前 C++ 界面尚未提供 PD 开关。
 - [原厂 DLL 通用状态 getter 的 CC 实测](references/CC-DLL-Generic-Getters.md)：11 个状态/显示字段在 5 V、12 V、页面切换条件下的读数与适用边界。
 - [ResourceMonitor WinUSB 通信研究](references/ResourceMonitor-USB-Protocol.md)：第三方源码中的枚举、端点查询及 64 字节发送帧，与本机 DLL 实测分开记录。
 - [直接 WinUSB 采样协议](references/CC-Direct-WinUSB.md)：本机端点、状态回复、3212 字节采样帧、校准换算及 C++ 脱离 DLL 的验收范围。

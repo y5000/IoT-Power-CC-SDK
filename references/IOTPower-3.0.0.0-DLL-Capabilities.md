@@ -20,8 +20,9 @@
 | `iot_get_pack_id()` | 打开后 `0`；采样后非零且变化（如 `36830`） | 包号可用于序列检查；本次没有做长时间丢包测试。 |
 | `iot_get_voltage(i)` / `iot_get_current(i)` | 索引 `0..799`；非零输入时电压约 5 V、电流约 993 mA | 返回 `double`。用户在相同负载下用官方客户端对照电流数量级，当前组合的 DLL 电流原值按 mA 解释；绝对精度未独立校准。 |
 | `iot_get_current_uint()`、`iot_get_set_current()`、`iot_get_set_voltage()`、`iot_get_power_on()` 及两个 `_u32` 版本 | PPS 5 V / 3 A → 12 V / 1 A → 5 V / 3 A 时均为 `0` | 这些字段未反映当前 CC 的 PPS 设定或实际输出；不能将 `power_on=0` 解释为输出关闭。详见[通用 getter 对照](CC-DLL-Generic-Getters.md)。 |
-| `iot_uart_send_pps()` → 八个 `iot_get_pps_*` | 收到 `8`；两种输入电源分别报告 `3300–11000 mV / 100–2000 mA`、`3300–21000 mV / 100–3000 mA` | `is_support=1` 时四个范围 getter 与 CC 屏幕相符。`is_on=1` 在固定档位页面也出现；`voltage/current` 当前值有时为 `2000/15000` 或 `0/0`，不能始终当作当前设定。 |
+| `iot_uart_send_pps()` → 八个 `iot_get_pps_*` | 收到 `8`；两种输入电源分别报告 `3300–11000 mV / 100–2000 mA`、`3300–21000 mV / 100–3000 mA` | `is_support=1` 时四个范围 getter 与 CC 屏幕相符。PD 开关实测中 `is_on` 随关/开 `1→0→1`；它在固定档位页面也可为 1，不能用来识别当前屏幕模式。`voltage/current` 当前值偶有异常，不能始终当作当前设定。 |
 | `iot_uart_send_set(current,0,voltage,1)` | 在 PPS 条件下，7 V/0.5 A 和 12 V/1 A 等请求收到 `6`，CC 采样电压随请求改变 | 电流单位 mA、电压单位 mV，最后参数 `1` 保持输出开启。原厂 DLL 9 V → 7 V → 9 V 复测约 `9.22 → 7.31 → 9.32 V`；空载未验证限流。设置回复全零不能单独证明生效。 |
+| `iot_uart_send_set(2000,0,3300,on)` | 原厂客户端 CC 的 PD 按钮调用；本机空载实测关闭 `on=0`、开启 `on=1` | 收到 `6` 后 PPS `is_on` 随之 `1→0→1`，CC 电压从约 7.27 V 降至近零后回升；随后恢复原先 7 V/200 mA，重新连接复查仍开启。详见[PD 开关实测](CC-PD-DLL-Test.md#pd-开关实测2026-11-30)。 |
 | `iot_get_charge_status()` | 接入约 1.46 A 负载、重新插入手机约 57–179 mA 后仍为 `0` | 不能用 `0` 判断无负载；完整状态编码未知。 |
 | `iot_uart_send_get_version()` → `iot_get_ver(0..5)` | 解析回复 `3`；字节 `49,46,51,46,48,0`，ASCII `1.3.0` | 这是设备版本回复字段，不是 DLL 文件版本。反汇编显示 `iot_get_ver` 需要 `int32` 索引且有效范围 `0..5`。 |
 | `iot_uart_request_close()` | 正常返回 | 本次连接按请求关闭。 |
@@ -39,9 +40,9 @@
 | 状态与显示字段 | `iot_get_current_uint`、`iot_get_set_current`、`iot_get_set_voltage`、`iot_get_set_current_u32`、`iot_get_set_voltage_u32`、`iot_get_power_on`、`iot_get_show_mode`、`iot_get_cursor`、`iot_get_set_mode`、`iot_get_power_show_mode`、`iot_get_charge_status` | Getter 当前值已读；仅旧文档明确说明部分字段。其它名称暗示显示/设置状态，实际语义未验证。 |
 | 版本与设备标识 | 🔴 `iot_uart_send_get_version`、🔴 `iot_get_ver`、`iot_get_id` | 版本请求/回复实测；`iot_get_id` 为 16 字节索引 getter，但当前全零，来源和编码未知。 |
 | 其它测量或输出缓存 | `iot_get_total_wattage`、`iot_get_out_data_range`、`iot_get_out_data`、`iot_get_out_res_current_200ua`、`iot_get_out_res_current_2ma`、`iot_get_out_res_current_200ma`、`iot_get_out_res_current_2a`、`iot_get_reg_cmd` | getter 当前值已读，全部为零；名称提示输出档位、累计量或寄存器，未证实含义及单位。`out_data` 反汇编显示 32 个 `uint16` 槽。 |
-| PPS | `iot_get_pps_is_on`、🔴 `iot_get_pps_is_support`、`iot_get_pps_voltage`、`iot_get_pps_current`、🔴 `iot_get_pps_min_voltage`、🔴 `iot_get_pps_max_voltage`、🔴 `iot_get_pps_min_current`、🔴 `iot_get_pps_max_current`、🔴 `iot_uart_send_pps` | 查询与支持/范围已和两种输入电源、CC 屏幕对照。`is_on` 在固定档位页面也为 1；`voltage/current` 当前值有异常，暂不标红。 |
+| PPS | 🔴 `iot_get_pps_is_on`、🔴 `iot_get_pps_is_support`、`iot_get_pps_voltage`、`iot_get_pps_current`、🔴 `iot_get_pps_min_voltage`、🔴 `iot_get_pps_max_voltage`、🔴 `iot_get_pps_min_current`、🔴 `iot_get_pps_max_current`、🔴 `iot_uart_send_pps` | 查询与支持/范围已和两种输入电源、CC 屏幕对照。`is_on` 在本轮 PD 开关切换中与电压变化一致；固定档位页面也可为 1，因此它不是当前屏幕模式标志。`voltage/current` 当前值有异常，暂不标红。 |
 | 回复/诊断 | `iot_get_update_msg`、`iot_get_set_reply`、`iot_get_test_reply`、`iot_check_device`、`iot_check_power_test` | `iot_get_set_reply(0..5)` 在已收到设置回复 `6` 后读到全零，含义未解；其它接口未完成实测，不能从名称推断安全性或返回码。 |
-| 发送/控制 | `iot_uart_send`、🔴 `iot_uart_send_initial`、🔴 `iot_uart_send_get_version`、`iot_uart_send_update`、🔴 `iot_uart_send_set`、`iot_uart_send_set_fix`、`iot_uart_send_test`、`iot_uart_send_battery_voltages`、`iot_uart_send_monitor_data`、`iot_uart_send_other` | 初始化、版本查询和 CC PPS 范围内设置已实测。`iot_uart_send_set` 的电压变化经采样对照；限流尚未负载验证。其它发送接口未调用。 |
+| 发送/控制 | `iot_uart_send`、🔴 `iot_uart_send_initial`、🔴 `iot_uart_send_get_version`、`iot_uart_send_update`、🔴 `iot_uart_send_set`、`iot_uart_send_set_fix`、`iot_uart_send_test`、`iot_uart_send_battery_voltages`、`iot_uart_send_monitor_data`、`iot_uart_send_other` | 初始化、版本查询、CC PPS 范围内设置和空载 PD 开关已实测。`iot_uart_send_set` 的输出变化经状态回读和采样对照；限流尚未负载验证。其它发送接口未调用。 |
 
 ## ABI 与兼容性注意
 
