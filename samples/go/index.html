@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>IoT Power CC · Go 采样样例</title>
+<style>
+:root{font-family:Segoe UI,"Microsoft YaHei",sans-serif;color:#1c2938;background:#f4f7fb}
+*{box-sizing:border-box}body{margin:0}.shell{max-width:1600px;margin:auto;padding:18px 22px}
+header{display:flex;align-items:baseline;gap:16px;margin-bottom:14px}h1{font-size:24px;margin:0;color:#102d4d}header span{color:#60748b}
+.bar,.card,.chart-panel{background:#fff;border:1px solid #dbe4ed;border-radius:9px;box-shadow:0 2px 8px #193b5a0b}
+.bar{display:flex;align-items:center;flex-wrap:wrap;gap:9px;padding:12px 14px}label{font-size:13px;color:#526579}
+select,button{font:inherit;font-size:14px;border-radius:5px;border:1px solid #b9c8d7;background:#fff;color:#17304b;padding:8px 11px;min-height:36px}
+select{min-width:155px}button{cursor:pointer}button:hover:not(:disabled){background:#edf5fc}button:disabled{opacity:.45;cursor:default}
+#connect{background:#0874c9;color:#fff;border-color:#0874c9}#connect:hover:not(:disabled){background:#0665ad}
+.spacer{flex:1}.status{display:flex;justify-content:space-between;gap:12px;margin:12px 1px;color:#38617e;font-size:13px;flex-wrap:wrap}
+.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:12px}.card{padding:16px 20px;min-height:110px}.card small{color:#667b91}.value{font-size:36px;font-weight:700;margin-top:10px;white-space:nowrap}.value em{font-size:18px;font-style:normal;margin-left:5px}.blue{color:#1676b8}.green{color:#079764}.orange{color:#b8710a}
+.chart-panel{padding:12px 14px 16px}.chart-title{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:14px;font-weight:600;color:#244b69}.legend{font-weight:400;color:#5c6f83}.legend b{display:inline-block;width:13px;height:3px;vertical-align:middle;margin:0 4px 3px 12px}.legend .current{background:#218fd2}.legend .voltage{background:#e3458e}
+canvas{display:block;width:100%;height:min(63vh,570px);min-height:320px;margin-top:10px}footer{font-size:12px;color:#74869a;padding-top:11px}
+@media(max-width:700px){.shell{padding:12px}.metrics{grid-template-columns:1fr}.card{min-height:90px}.value{font-size:29px}canvas{height:48vh}}
+</style>
+</head>
+<body>
+<div class="shell">
+  <header><h1>IoT Power CC</h1><span>Go · 直接 WinUSB 采样</span></header>
+  <div class="bar">
+    <label for="device">USB 设备</label><select id="device"></select>
+    <button id="refresh">刷新</button><button id="connect">连接</button><button id="disconnect">断开</button>
+    <div class="spacer"></div><label for="window">时间窗口</label>
+    <select id="window"><option value="10">10 秒</option><option value="30">30 秒</option><option value="60" selected>60 秒</option></select>
+  </div>
+  <div class="status"><span id="status">正在查找设备…</span><span id="counts">包 0 · 缺号 0 · 重复 0 · 倒序 0</span></div>
+  <div class="metrics">
+    <div class="card"><small>电压（包均值）</small><div class="value blue" id="voltage">—</div></div>
+    <div class="card"><small>电流（包均值）</small><div class="value green" id="current">—</div></div>
+    <div class="card"><small>功率（逐点乘积均值）</small><div class="value orange" id="power">—</div></div>
+  </div>
+  <div class="chart-panel"><div class="chart-title"><span>电压与电流曲线</span><span class="legend"><b class="current"></b>电流（左轴）<b class="voltage"></b>电压（右轴） · 功率仅显示读数</span></div><canvas id="chart"></canvas></div>
+  <footer>约 10 kHz 时间轴基于已测设备的采样率估算。Go 样例只发送状态查询，不提供 PPS 设置或输出控制。</footer>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+let session=0, nextSeq=0, history=[], state=null, polling=false;
+const units={voltage:'V',current:'mA',power:'W'};
+function engineering(value,kind){
+  const absolute=Math.abs(value), base=kind==='current'?value*1000:value;
+  let unit=units[kind];
+  if(kind==='current'){
+    if(unit==='mA'&&absolute>=1.2)unit='A';
+    else if(unit==='A'&&absolute<=0.98)unit='mA';
+  }else{
+    const small=kind==='voltage'?'mV':'mW', normal=kind==='voltage'?'V':'W';
+    if(unit===normal&&absolute<0.98)unit=small;
+    else if(unit===small&&absolute>=1.2)unit=normal;
+  }
+  units[kind]=unit;
+  const n=(unit==='mA'||unit==='mV'||unit==='mW')?base*(kind==='current'?1:1000):value;
+  return {value:n,unit};
+}
+function showNumber(id,value,kind,ready){
+  const e=$(id);if(!ready){e.textContent='—';return}
+  const x=engineering(value,kind); e.textContent=x.value.toFixed(Math.abs(x.value)>=100?2:4)+' '+x.unit;
+}
+async function getJSON(path,options){const response=await fetch(path,options);const value=await response.json();if(!response.ok)throw Error(value.error||response.statusText);return value}
+async function refresh(){
+  try{const value=await getJSON('/api/devices');const old=$('device').value;$('device').replaceChildren();
+    for(const id of value.devices){const opt=document.createElement('option');opt.value=opt.textContent=id;$('device').append(opt)}
+    if(value.devices.includes(old))$('device').value=old;
+    if(!value.devices.length)$('status').textContent='未找到 VID 1209 / PID 7301 设备';
+  }catch(e){$('status').textContent='枚举失败：'+e.message}
+}
+async function command(action,data={}){
+  try{await getJSON('/api/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});await poll()}
+  catch(e){$('status').textContent='操作失败：'+e.message}
+}
+async function poll(){
+  if(polling)return;polling=true;
+  try{
+    const value=await getJSON('/api/state?session='+session+'&since='+nextSeq);
+    if(value.session!==session){session=value.session;history=[];nextSeq=0}
+    for(const item of value.history){if(item.seq>=nextSeq){history.push(item);nextSeq=item.seq+1}}
+    if(history.length>6200)history=history.slice(-6200);
+    state=value;$('status').textContent=value.status;
+    $('counts').textContent=`包 ${value.packets} · 缺号 ${value.missing} · 重复 ${value.duplicate} · 倒序 ${value.reverse}`;
+    showNumber('voltage',value.voltage,'voltage',value.packets>0);
+    showNumber('current',value.current,'current',value.packets>0);
+    showNumber('power',value.power,'power',value.packets>0);
+    $('connect').disabled=value.running||!$('device').value;
+    $('disconnect').disabled=!value.running;
+    draw();
+  }catch(e){$('status').textContent='本地服务连接失败：'+e.message}
+  finally{polling=false}
+}
+function draw(){
+  const canvas=$('chart'),rect=canvas.getBoundingClientRect(),dpr=devicePixelRatio||1;
+  const width=Math.max(320,Math.round(rect.width*dpr)),height=Math.max(240,Math.round(rect.height*dpr));
+  if(canvas.width!==width||canvas.height!==height){canvas.width=width;canvas.height=height}
+  const c=canvas.getContext('2d');c.setTransform(dpr,0,0,dpr,0,0);
+  const w=width/dpr,h=height/dpr,left=64,right=w-65,top=18,bottom=h-38;
+  c.clearRect(0,0,w,h);c.fillStyle='#fbfdff';c.fillRect(left,top,right-left,bottom-top);
+  const seconds=Number($('window').value),end=history.length?history[history.length-1].time:0,start=end-seconds;
+  const points=history.filter(x=>x.time>=start&&x.time<=end);
+  let vmin=0,vmax=5.5,imin=0,imax=1;
+  if(points.length){vmin=Math.min(...points.map(x=>x.voltageMin));vmax=Math.max(...points.map(x=>x.voltageMax));imin=Math.min(...points.map(x=>x.currentMin));imax=Math.max(...points.map(x=>x.currentMax));}
+  function bounds(a,b){let span=b-a;if(span<0.01)span=Math.max(0.1,Math.abs(a)*0.1);return [a-span*0.08,b+span*0.08]}
+  [vmin,vmax]=bounds(vmin,vmax);[imin,imax]=bounds(imin,imax);
+  const currentScale=units.current==='mA'?1000:1, currentLabel=units.current;
+  c.lineWidth=1;c.font='12px Segoe UI';
+  for(let i=0;i<=5;i++){
+    const y=top+(bottom-top)*i/5;c.strokeStyle='#e1e8ef';c.beginPath();c.moveTo(left,y);c.lineTo(right,y);c.stroke();
+    c.fillStyle='#687f94';c.textAlign='right';c.fillText(((imax-(imax-imin)*i/5)*currentScale).toFixed(currentScale===1000?0:2),left-8,y+4);
+    c.textAlign='left';c.fillText((vmax-(vmax-vmin)*i/5).toFixed(2),right+8,y+4);
+  }
+  for(let i=0;i<=5;i++){
+    const x=left+(right-left)*i/5;c.strokeStyle='#e1e8ef';c.beginPath();c.moveTo(x,top);c.lineTo(x,bottom);c.stroke();
+    c.fillStyle='#687f94';c.textAlign='center';c.fillText((start+seconds*i/5).toFixed(1)+'s',x,bottom+20);
+  }
+  c.fillStyle='#4a6680';c.textAlign='left';c.fillText('电流 '+currentLabel,left,12);c.textAlign='right';c.fillText('电压 V',right,12);
+  if(!points.length)return;
+  const xOf=t=>left+(t-start)/seconds*(right-left),yV=v=>bottom-(v-vmin)/(vmax-vmin)*(bottom-top),yI=i=>bottom-(i-imin)/(imax-imin)*(bottom-top);
+  // Aggregate each visible column; keep peaks even when the window holds 6000 buckets.
+  const columns=new Map();
+  for(const p of points){const x=Math.floor(xOf(p.time));if(x<left||x>right)continue;
+    let col=columns.get(x);if(!col){col={vmin:p.voltageMin,vmax:p.voltageMax,imin:p.currentMin,imax:p.currentMax,v:p.voltage,i:p.current,n:1};columns.set(x,col)}
+    else{col.vmin=Math.min(col.vmin,p.voltageMin);col.vmax=Math.max(col.vmax,p.voltageMax);col.imin=Math.min(col.imin,p.currentMin);col.imax=Math.max(col.imax,p.currentMax);col.v+=p.voltage;col.i+=p.current;col.n++}
+  }
+  const ordered=[...columns].sort((a,b)=>a[0]-b[0]);
+  c.strokeStyle='#69b6e6';c.lineWidth=1;c.beginPath();for(const [x,p] of ordered){c.moveTo(x+.5,yI(p.imin));c.lineTo(x+.5,yI(p.imax))}c.stroke();
+  c.strokeStyle='#187fc4';c.lineWidth=1.5;c.beginPath();ordered.forEach(([x,p],i)=>{const y=yI(p.i/p.n);i?c.lineTo(x,y):c.moveTo(x,y)});c.stroke();
+  c.strokeStyle='#e3458e';c.lineWidth=1.5;c.beginPath();ordered.forEach(([x,p],i)=>{const y=yV(p.v/p.n);i?c.lineTo(x,y):c.moveTo(x,y)});c.stroke();
+}
+$('refresh').onclick=refresh;$('connect').onclick=()=>command('connect',{id:$('device').value});$('disconnect').onclick=()=>command('disconnect');$('window').onchange=draw;
+refresh().then(poll);setInterval(poll,100);addEventListener('resize',draw);
+</script>
+</body>
+</html>

@@ -29,3 +29,6 @@ __pycache__/
 
 # Local C++ build outputs.
 /samples/cpp/build/
+
+# Local Go build outputs.
+/samples/go/build/

@@ -10,6 +10,8 @@
 
 双击 `start-cpp-sample.bat`，使用本机便携式 Clang 工具链构建并打开 Win32/GDI 桌面程序。无需开发工具可使用 [Windows x64 便携包](dist/IoTPowerCC-Cpp-Win64.zip)。连接后软件查询 PPS 范围；用户确认 CC 已开启 PD/PPS 后，可在范围内输入 mV/mA 并应用。软件显示设备回复和实测电压；不提供关闭输出操作，也不发送 ResourceMonitor 的 `0xF0` 指令。
 
+**Go 对比样例：**双击 `start-go-sample.bat`，在默认浏览器打开本机界面。它直接通过 WinUSB 读取采样数据，显示电压、电流、功率和双刻度曲线。范围与验证状态见 [Go 样例说明](samples/go/README.md)。
+
 ## Python 首版（v0.1）
 
 `app.py` 是 Windows 桌面实时监测程序，使用 64 位 Python 3.10+ 自带的 Tkinter，无需安装第三方绘图库。它只加载本目录 `IOTPower3.0.0.0/iot_parser.dll`，启动时核对已验证的 SHA256；现有第三方 DLL 继续只保留在本机，不纳入 Git。
