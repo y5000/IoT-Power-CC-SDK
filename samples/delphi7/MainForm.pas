@@ -2,7 +2,7 @@ unit MainForm;
 
 interface
 
-uses Windows, SysUtils, Classes, SyncObjs, Math, Forms, Controls, StdCtrls,
+uses Windows, Messages, SysUtils, Classes, SyncObjs, Math, Forms, Controls, StdCtrls,
   ExtCtrls, Graphics, CCWinUSB;
 
 type
@@ -36,6 +36,18 @@ type
     constructor Create(Store: TSampleStore; const DeviceID: string);
   end;
 
+  TChartSurface = class(TCustomControl)
+  private
+    FOnDraw: TNotifyEvent;
+  protected
+    procedure Paint; override;
+    procedure WMEraseBkgnd(var Msg: TWMEraseBkgnd); message WM_ERASEBKGND;
+  public
+    constructor Create(AOwner: TComponent); override;
+    property Canvas;
+    property OnDraw: TNotifyEvent read FOnDraw write FOnDraw;
+  end;
+
   TMainWindow = class(TForm)
   private
     FStore: TSampleStore;
@@ -47,8 +59,10 @@ type
     FStatus, FCounts: TStaticText;
     FVLabel, FCLabel, FPLabel: TLabel;
     FVoltage, FCurrent, FPower: TLabel;
-    FChart: TPaintBox;
+    FChart: TChartSurface;
     FBuffer: TBitmap;
+    FLastChartPackets: Cardinal;
+    FLastChartWindow: Integer;
     FVoltageSmall, FPowerSmall, FCurrentLarge: Boolean;
     procedure RefreshClick(Sender: TObject);
     procedure ConnectClick(Sender: TObject);
@@ -67,6 +81,24 @@ type
 var MainWindow: TMainWindow;
 
 implementation
+
+constructor TChartSurface.Create(AOwner: TComponent);
+begin
+  inherited Create(AOwner);
+  ControlStyle := ControlStyle + [csOpaque];
+  DoubleBuffered := True;
+end;
+
+procedure TChartSurface.Paint;
+begin
+  if Assigned(FOnDraw) then FOnDraw(Self);
+end;
+
+procedure TChartSurface.WMEraseBkgnd(var Msg: TWMEraseBkgnd);
+begin
+  // Paint always covers the complete client area from the off-screen bitmap.
+  Msg.Result := 1;
+end;
 
 constructor TSampleStore.Create;
 begin
@@ -266,11 +298,13 @@ begin
   FCounts.Font.Name := 'Segoe UI'; FCounts.Font.Size := 9;
   FCounts.Font.Color := clGray;
   FCounts.Caption := 'Packets 0 / Missing 0 / Duplicate 0 / Reverse 0';
-  FChart := TPaintBox.Create(Self); FChart.Parent := FChartPanel;
-  FChart.SetBounds(10, 62, FChartPanel.Width - 20, FChartPanel.Height - 72);
-  FChart.OnPaint := PaintChart;
   FBuffer := TBitmap.Create;
   FBuffer.PixelFormat := pf24bit;
+  FLastChartPackets := High(Cardinal);
+  FLastChartWindow := -1;
+  FChart := TChartSurface.Create(Self); FChart.Parent := FChartPanel;
+  FChart.SetBounds(10, 62, FChartPanel.Width - 20, FChartPanel.Height - 72);
+  FChart.OnDraw := PaintChart;
 
   FTimer := TTimer.Create(Self); FTimer.Interval := 100;
   FTimer.OnTimer := Tick; FTimer.Enabled := True;
@@ -403,7 +437,13 @@ begin
   end;
   FConnect.Enabled := (FWorker = nil) and (FDevice.ItemIndex >= 0);
   FDisconnect.Enabled := Running;
-  FChart.Invalidate;
+  if (Packets <> FLastChartPackets) or
+     (WindowSeconds <> FLastChartWindow) then
+  begin
+    FLastChartPackets := Packets;
+    FLastChartWindow := WindowSeconds;
+    FChart.Invalidate;
+  end;
 end;
 
 procedure TMainWindow.PaintChart(Sender: TObject);
