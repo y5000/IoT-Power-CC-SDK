@@ -451,7 +451,9 @@ public:
         klass.hCursor = LoadCursorW(nullptr, IDC_ARROW);
         klass.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
         if (!RegisterClassW(&klass)) throw std::runtime_error("Window class registration failed");
-        window_ = CreateWindowExW(0, kClassName, L"IoT Power CC · C++ 样例", WS_OVERLAPPEDWINDOW,
+        // The live graph repaints often; keep the parent DC off native controls.
+        window_ = CreateWindowExW(0, kClassName, L"IoT Power CC · C++ 样例",
+            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             CW_USEDEFAULT, CW_USEDEFAULT, 1280, 900, nullptr, nullptr, instance_, this);
         if (!window_) throw std::runtime_error("Window creation failed");
         if (visible) { ShowWindow(window_, SW_SHOW); UpdateWindow(window_); }
@@ -497,6 +499,18 @@ private:
         int sliderWidth = std::max(100, static_cast<int>(client.right) - left - 190);
         MoveWindow(windowSlider_, left + 150, client.bottom - 98, sliderWidth, 34, TRUE);
         MoveWindow(refreshSlider_, left + 150, client.bottom - 50, sliderWidth, 34, TRUE);
+    }
+    void InvalidateLiveData() {
+        RECT client{};
+        GetClientRect(window_, &client);
+        const RECT readings{0, 50, kSidebar, 325};
+        const RECT deviceStatus{0, 500, kSidebar, 630};
+        const RECT ppsStatus{0, 792, kSidebar, client.bottom};
+        const RECT plot{kSidebar, 130, client.right, client.bottom - 108};
+        InvalidateRect(window_, &readings, FALSE);
+        InvalidateRect(window_, &deviceStatus, FALSE);
+        InvalidateRect(window_, &ppsStatus, FALSE);
+        InvalidateRect(window_, &plot, FALSE);
     }
     void UpdatePpsControls() {
         auto enable = [](HWND control, bool value) {
@@ -657,7 +671,7 @@ private:
             drawnStatus_ = current_.status;
             drawnPdStatus_ = current_.pdStatus;
             drawnPpsStatus_ = current_.ppsStatus;
-            InvalidateRect(window_, nullptr, FALSE);
+            InvalidateLiveData();
         }
     }
     void DrawPlot(HDC dc, const RECT& client) {
