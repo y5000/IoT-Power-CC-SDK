@@ -35,16 +35,26 @@ PpsInfo Query(Device& device, const char* label) {
     return value;
 }
 
-double SampleVoltage(Device& device, const char* label) {
+double SampleVoltage(Device& device, const char* label, int seconds = 1) {
     std::vector<double> values;
-    const auto deadline = Clock::now() + std::chrono::seconds(1);
+    int statusReplies = 0;
+    const auto deadline = Clock::now() + std::chrono::seconds(seconds);
     while (Clock::now() < deadline) {
         const auto code = device.ParseNext();
         if (code == 255) throw std::runtime_error("USB read failed while sampling");
         if (code == 1) values.push_back(device.Voltage(0));
+        if (code == 4) ++statusReplies;
         if (code == 0) std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
-    if (values.empty()) throw std::runtime_error(std::string(label) + ": no samples");
+    if (values.empty()) {
+        if (statusReplies == 0)
+            throw std::runtime_error(std::string(label) + ": USB opened, but no status or samples "
+                "were returned within " + std::to_string(seconds) +
+                " seconds. No PD toggle was sent. Check CC screen/power, USB connection, "
+                "and other clients; then reconnect the device.");
+        throw std::runtime_error(std::string(label) + ": status reply received, but no "
+            "sample packets within " + std::to_string(seconds) + " seconds. No PD toggle was sent.");
+    }
     std::sort(values.begin(), values.end());
     const auto median = values[values.size() / 2];
     std::cout << label << " packets=" << values.size() << " voltage_median="
@@ -64,6 +74,13 @@ void SetAndWait(Device& device, bool on) {
 
 int main(int argc, char** argv) {
     const bool cycle = argc == 2 && std::string(argv[1]) == "--cycle";
+    if (argc == 2 && std::string(argv[1]) == "--help") {
+        std::cout << "IoTPowerPdProbe is a console diagnostic, not a GUI.\n"
+                  << "No arguments: read-only status and voltage.\n"
+                  << "--cycle: toggle PD off/on and restore the original setpoint; "
+                     "use only with the CC output unloaded.\n";
+        return 0;
+    }
     if (argc > 2 || (argc == 2 && !cycle)) {
         std::cerr << "Usage: IoTPowerPdProbe [--cycle]\n";
         return 2;
@@ -75,7 +92,7 @@ int main(int argc, char** argv) {
         if (std::find(names.begin(), names.end(), target) == names.end())
             throw std::runtime_error("Expected CC device not present");
         device.OpenConnection(target);
-        const auto baselineV = SampleVoltage(device, "baseline");
+        const auto baselineV = SampleVoltage(device, "baseline", 3);
         const auto baseline = Query(device, "baseline");
         if (!cycle) return 0;
         if (!baseline.on || !baseline.supported || baselineV < 2.0 ||
