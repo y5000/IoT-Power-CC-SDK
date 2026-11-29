@@ -114,12 +114,13 @@ private:
         uint64_t sampleOffset = 0;
         try {
             device_.OpenConnection(id);
-            device_.QueryPps();
             SetStatus(L"已连接，等待设备数据 " + id);
-            const ULONGLONG connectedAt = GetTickCount64();
+            ULONGLONG connectedAt = GetTickCount64();
             ULONGLONG lastInitialRetry = connectedAt;
             bool receivedSample = false;
             bool receivedStatus = false;
+            bool queriedPpsAfterStatus = false;
+            int reconnects = 0;
             bool waitingSetReply = false;
             bool gotSetReply = false;
             std::uint16_t targetVoltage = 0;
@@ -177,21 +178,47 @@ private:
                 }
                 uint8_t result = device_.ParseNext();
                 if (result == 255) throw std::runtime_error("WinUSB device disconnected or read failed");
-                if (result == 4) receivedStatus = true;
+                if (result == 4) {
+                    receivedStatus = true;
+                    if (!queriedPpsAfterStatus) {
+                        device_.QueryPps();
+                        queriedPpsAfterStatus = true;
+                        lastPdQuery = GetTickCount64();
+                    }
+                }
                 if (result == 1 && !receivedSample) {
                     receivedSample = true;
-                    SetStatus(L"正在采集 " + id);
+                    SetStatus(L"正在采集 " + id + (reconnects ?
+                        L"（自动重连 " + std::to_wstring(reconnects) + L" 次）" : L""));
                 }
                 if (!receivedSample && GetTickCount64() - lastInitialRetry >= 3000 &&
                     GetTickCount64() - connectedAt < 9000) {
                     device_.QueryStatus();
-                    device_.QueryPps();
                     lastInitialRetry = GetTickCount64();
+                }
+                if (!receivedSample && GetTickCount64() - connectedAt >= 9000 && reconnects < 2) {
+                    ++reconnects;
+                    SetStatus(L"采样未启动，自动重连 " + std::to_wstring(reconnects) + L"/2");
+                    device_.CloseConnection();
+                    Sleep(200);
+                    if (stop_.load()) break;
+                    device_.OpenConnection(id);
+                    connectedAt = GetTickCount64();
+                    lastInitialRetry = connectedAt;
+                    lastPdQuery = connectedAt;
+                    receivedStatus = false;
+                    queriedPpsAfterStatus = false;
+                    {
+                        std::lock_guard<std::mutex> lock(mutex_);
+                        values_.ppsValid = false;
+                        values_.pdStatus = L"PD 状态待重新查询";
+                    }
+                    continue;
                 }
                 if (!receivedSample && GetTickCount64() - connectedAt >= 9000)
                     throw std::runtime_error(receivedStatus ?
-                        "USB connected, status received, but no samples in 9 seconds" :
-                        "USB connected, but no status or samples in 9 seconds; check CC power and USB link");
+                        "USB connected, status received, but no samples after 3 attempts" :
+                        "USB connected, but no status or samples after 3 attempts; check CC power and USB link");
                 if (result == 8) {
                     std::lock_guard<std::mutex> lock(mutex_);
                     values_.pps = device_.Pps();
@@ -243,7 +270,8 @@ private:
                     waitingPd = false;
                     setInFlight_.store(false);
                 }
-                if (!waitingPd && !setInFlight_.load() && GetTickCount64() - lastPdQuery >= 5000) {
+                if (receivedSample && !waitingPd && !setInFlight_.load() &&
+                    GetTickCount64() - lastPdQuery >= 5000) {
                     device_.QueryPps();
                     lastPdQuery = GetTickCount64();
                 }
@@ -377,6 +405,7 @@ class App {
     int seconds_ = 10;
     bool closing_ = false;
     uint64_t drawnPackets_ = UINT64_MAX;
+    std::wstring drawnStatus_, drawnPdStatus_, drawnPpsStatus_;
 public:
     explicit App(HINSTANCE instance) : instance_(instance) {
         regular_ = CreateFontW(-17, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Microsoft YaHei UI");
@@ -432,12 +461,12 @@ private:
             if (IsWindowEnabled(control) != static_cast<BOOL>(value)) EnableWindow(control, value);
         };
         bool connected = sampler_.Running();
-        bool available = connected && current_.ppsValid && current_.pps.supported &&
+        bool available = connected && current_.packets > 0 && current_.ppsValid && current_.pps.supported &&
             current_.pps.minVoltageMv > 0 && current_.pps.minVoltageMv <= current_.pps.maxVoltageMv &&
             current_.pps.minCurrentMa > 0 && current_.pps.minCurrentMa <= current_.pps.maxCurrentMa;
         bool busy = sampler_.ControlBusy();
-        enable(pdOn_, connected && current_.ppsValid && !current_.pps.on && !busy);
-        enable(pdOff_, connected && current_.ppsValid && current_.pps.on && !busy);
+        enable(pdOn_, connected && current_.packets > 0 && current_.ppsValid && !current_.pps.on && !busy);
+        enable(pdOff_, connected && current_.packets > 0 && current_.ppsValid && current_.pps.on && !busy);
         enable(ppsQuery_, connected && !busy);
         bool ready = available && current_.pps.on && !busy;
         enable(ppsVoltage_, ready);
@@ -533,8 +562,12 @@ private:
             EnableWindow(disconnect_, FALSE);
         }
         if (closing_ && !running) { DestroyWindow(window_); return; }
-        if (drawnPackets_ != current_.packets || !running) {
+        if (drawnPackets_ != current_.packets || drawnStatus_ != current_.status ||
+            drawnPdStatus_ != current_.pdStatus || drawnPpsStatus_ != current_.ppsStatus || !running) {
             drawnPackets_ = current_.packets;
+            drawnStatus_ = current_.status;
+            drawnPdStatus_ = current_.pdStatus;
+            drawnPpsStatus_ = current_.ppsStatus;
             InvalidateRect(window_, nullptr, FALSE);
         }
     }
