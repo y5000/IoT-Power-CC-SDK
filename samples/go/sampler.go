@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 	"sync"
+	"time"
 )
 
 type bucket struct {
@@ -15,6 +16,7 @@ type bucket struct {
 	Current    float64 `json:"current"`
 	CurrentMin float64 `json:"currentMin"`
 	CurrentMax float64 `json:"currentMax"`
+	Power      float64 `json:"power"`
 }
 
 type snapshot struct {
@@ -29,6 +31,7 @@ type snapshot struct {
 	Missing   uint64   `json:"missing"`
 	Duplicate uint64   `json:"duplicate"`
 	Reverse   uint64   `json:"reverse"`
+	Pps       ppsInfo  `json:"pps"`
 	History   []bucket `json:"history"`
 }
 
@@ -38,10 +41,18 @@ type sampler struct {
 	history      []bucket
 	stop         chan struct{}
 	done         chan struct{}
+	control      chan controlRequest
 	lastID       uint32
 	hasID        bool
 	sampleOffset uint64
 	seq          uint64
+}
+
+type controlRequest struct {
+	kind             string
+	voltage, current uint16
+	on               bool
+	reply            chan error
 }
 
 func newSampler() *sampler { return &sampler{values: snapshot{Status: "等待连接"}} }
@@ -56,8 +67,37 @@ func (s *sampler) start(id string) error {
 	s.history = nil
 	s.lastID, s.hasID, s.sampleOffset, s.seq = 0, false, 0, 0
 	s.stop, s.done = make(chan struct{}), make(chan struct{})
+	s.control = make(chan controlRequest)
 	go s.capture(id, s.stop, s.done)
 	return nil
+}
+
+func (s *sampler) command(req controlRequest) error {
+	s.mu.Lock()
+	channel := s.control
+	state := s.values
+	s.mu.Unlock()
+	if channel == nil || !state.Running || state.Packets == 0 || (req.kind != "query" && !state.Pps.Known) {
+		return errors.New("需先连接并取得有效采样与 PD 状态")
+	}
+	if req.kind == "pps" {
+		p := state.Pps
+		if !p.On || !p.Supported || req.voltage < p.MinVoltageMv || req.voltage > p.MaxVoltageMv || req.current < p.MinCurrentMa || req.current > p.MaxCurrentMa {
+			return errors.New("PPS 未开启或设定超出设备回报范围")
+		}
+	}
+	req.reply = make(chan error, 1)
+	select {
+	case channel <- req:
+	case <-time.After(3 * time.Second):
+		return errors.New("设备控制忙")
+	}
+	select {
+	case err := <-req.reply:
+		return err
+	case <-time.After(3 * time.Second):
+		return errors.New("设备控制超时")
+	}
 }
 
 func (s *sampler) disconnect() {
@@ -85,6 +125,7 @@ func (s *sampler) capture(id string, stop <-chan struct{}, done chan struct{}) {
 		}
 		s.done = nil
 		s.stop = nil
+		s.control = nil
 		s.mu.Unlock()
 		close(done)
 	}()
@@ -99,10 +140,32 @@ func (s *sampler) capture(id string, stop <-chan struct{}, done chan struct{}) {
 	s.mu.Lock()
 	s.values.Status = "正在采集 " + id
 	s.mu.Unlock()
+	ppsQueried := false
+	pendingSetReply := false
+	openedAt, lastQuery, retries := time.Now(), time.Now(), 0
 	for {
 		select {
 		case <-stop:
 			return
+		case request := <-s.control:
+			var err error
+			switch request.kind {
+			case "query":
+				err = device.queryPps()
+			case "pps":
+				err = device.setPps(request.voltage, request.current)
+				if err == nil {
+					pendingSetReply = true
+				}
+			case "pd":
+				err = device.setPd(request.on)
+				if err == nil {
+					pendingSetReply = true
+				}
+			default:
+				err = errors.New("未知设备命令")
+			}
+			request.reply <- err
 		default:
 		}
 		kind, frame, err := device.readNext()
@@ -112,8 +175,62 @@ func (s *sampler) capture(id string, stop <-chan struct{}, done chan struct{}) {
 			s.mu.Unlock()
 			return
 		}
+		if kind == 0 {
+			s.mu.Lock()
+			packets := s.values.Packets
+			s.mu.Unlock()
+			if packets == 0 && time.Since(lastQuery) > 3*time.Second {
+				_ = device.queryStatus()
+				lastQuery = time.Now()
+			}
+			if packets == 0 && time.Since(openedAt) > 9*time.Second {
+				if retries >= 2 {
+					s.mu.Lock()
+					s.values.Status = "USB 已连接，但重连两次后仍无采样"
+					s.mu.Unlock()
+					return
+				}
+				retries++
+				s.mu.Lock()
+				s.values.Status = "无采样，自动重连"
+				s.mu.Unlock()
+				device.close()
+				device, err = openDevice(id)
+				if err != nil {
+					s.mu.Lock()
+					s.values.Status = "重连失败: " + err.Error()
+					s.mu.Unlock()
+					return
+				}
+				ppsQueried, pendingSetReply = false, false
+				openedAt, lastQuery = time.Now(), time.Now()
+			}
+			continue
+		}
 		if kind == 1 {
 			s.accept(frame)
+		}
+		if kind == 4 && !ppsQueried {
+			if err := device.queryPps(); err != nil {
+				s.mu.Lock()
+				s.values.Status = "PPS 查询失败: " + err.Error()
+				s.mu.Unlock()
+			}
+			ppsQueried = true
+		}
+		if kind == 8 {
+			s.mu.Lock()
+			s.values.Pps = device.parser.pps
+			s.mu.Unlock()
+		}
+		if kind == 6 {
+			s.mu.Lock()
+			s.values.Status = "设备已回复设置命令，请核对 CC 屏幕及实测电压"
+			s.mu.Unlock()
+			if pendingSetReply {
+				_ = device.queryPps()
+				pendingSetReply = false
+			}
 		}
 	}
 }
@@ -152,9 +269,11 @@ func (s *sampler) accept(frame *sampleFrame) {
 			item.CurrentMin = math.Min(item.CurrentMin, c)
 			item.CurrentMax = math.Max(item.CurrentMax, c)
 			powerSum += v * c
+			item.Power += v * c
 		}
 		item.Voltage /= 100
 		item.Current /= 100
+		item.Power /= 100
 		voltageSum += item.Voltage * 100
 		currentSum += item.Current * 100
 		s.history = append(s.history, item)

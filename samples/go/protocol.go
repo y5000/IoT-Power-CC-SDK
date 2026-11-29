@@ -19,12 +19,42 @@ type frameParser struct {
 	pending     []byte
 	calibration [8]float64
 	calibrated  bool
+	pps         ppsInfo
+}
+
+type ppsInfo struct {
+	Known        bool   `json:"known"`
+	On           bool   `json:"on"`
+	Supported    bool   `json:"supported"`
+	VoltageMv    uint16 `json:"voltageMv"`
+	CurrentMa    uint16 `json:"currentMa"`
+	MinVoltageMv uint16 `json:"minVoltageMv"`
+	MaxVoltageMv uint16 `json:"maxVoltageMv"`
+	MinCurrentMa uint16 `json:"minCurrentMa"`
+	MaxCurrentMa uint16 `json:"maxCurrentMa"`
 }
 
 func statusQuery() [64]byte {
 	var packet [64]byte
 	packet[0], packet[1], packet[2], packet[3] = 0x55, 0xaa, 0x40, 0x04
 	packet[62], packet[63] = 0x0a, 0x0d
+	return packet
+}
+
+func ppsQuery() [64]byte {
+	packet := statusQuery()
+	packet[3] = 0x08
+	return packet
+}
+
+func setPacket(voltage, current uint16, on bool) [64]byte {
+	packet := statusQuery()
+	packet[3] = 0x06
+	if on {
+		packet[4] = 1
+	}
+	binary.LittleEndian.PutUint16(packet[5:7], voltage)
+	binary.LittleEndian.PutUint16(packet[7:9], current)
 	return packet
 }
 
@@ -80,6 +110,18 @@ func (p *frameParser) next() (byte, *sampleFrame, error) {
 			p.calibrated = true
 			p.pending = p.pending[size:]
 			return 4, nil, nil
+		}
+		if size == 64 && frame[4] == 0x08 && frame[5] == 0x04 {
+			p.pps = ppsInfo{Known: true, On: frame[6] != 0, Supported: frame[7] != 0,
+				VoltageMv: binary.LittleEndian.Uint16(frame[8:10]), CurrentMa: binary.LittleEndian.Uint16(frame[10:12]),
+				MinVoltageMv: binary.LittleEndian.Uint16(frame[12:14]), MaxVoltageMv: binary.LittleEndian.Uint16(frame[14:16]),
+				MinCurrentMa: binary.LittleEndian.Uint16(frame[16:18]), MaxCurrentMa: binary.LittleEndian.Uint16(frame[18:20])}
+			p.pending = p.pending[size:]
+			return 8, nil, nil
+		}
+		if size == 64 && frame[4] == 0x06 && frame[5] == 0x04 {
+			p.pending = p.pending[size:]
+			return 6, nil, nil
 		}
 		if size == 3212 && frame[4] == 0x01 && frame[5] == 0x04 && p.calibrated {
 			result := &sampleFrame{id: binary.LittleEndian.Uint32(frame[3206:3210])}

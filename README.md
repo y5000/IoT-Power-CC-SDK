@@ -6,29 +6,31 @@
 
 ## 下载与版本状态
 
-[v0.2.0-beta.1 测试版与 Windows 便携包](https://github.com/y5000/IoT-Power-CC-SDK/releases/tag/v0.2.0-beta.1)：解压后直接运行对应 EXE，目标电脑需有 CC 的 WinUSB 驱动。便携包不含原厂 DLL、客户端或第三方专有程序。
+[v0.2.0-beta.1 测试版与下载附件](https://github.com/y5000/IoT-Power-CC-SDK/releases/tag/v0.2.0-beta.1)：C++、Delphi 7、Go 包解压后可运行对应 EXE；Python 包是源码，需要 Python 3.10+。四种发布包和 .NET 源码均直接使用 WinUSB，不含原厂 DLL、客户端或第三方专有程序。目标电脑需有 CC 的 WinUSB 驱动。
 
 | 版本 | 系统与界面 | 已实现能力 | 验证边界 |
 | --- | --- | --- | --- |
 | [C++](samples/cpp/README.md) | Windows x64，原生桌面窗口 | 直接 WinUSB 采样、曲线、读数平均、PD 开关、PPS 查询与设定 | 采样和空载 PD 开关已实测；PPS 调压已实测，限流精度未验证；红框控件闪烁修复已由用户确认 |
-| [Delphi 7](samples/delphi7/README.md) | Windows x86，在 x64 Windows 上通过 WOW64 运行 | 直接 WinUSB 采样、曲线、读数平均、PD 开关、PPS 查询与设定 | 只读采样已实测；PD/PPS 控件已编译，完整切换及恢复尚未通过实机验收 |
-| [Go](samples/go/README.md) | Windows x64，本地浏览器界面 | 直接 WinUSB 只读采样、电压电流曲线、功率读数 | 构建和代码测试通过；实机读数尚未验收；没有 PD/PPS 控制 |
+| [Delphi 7](samples/delphi7/README.md) | Windows x86，在 x64 Windows 上通过 WOW64 运行 | 直接 WinUSB 采样、曲线、读数平均、PD 开关、PPS 查询与设定 | 只读采样已实测；用户已确认 PPS 功能通过验收，PD 开关完整恢复尚无独立记录 |
+| [Go](samples/go/README.md) | Windows x64，本地浏览器界面 | 直接 WinUSB 采样、曲线、PD 开关、PPS 查询与设定 | 构建、协议测试和实机只读采样通过；Go 控制按钮尚未独立实机切换验收 |
+| [Python](dist/README-Python.md) | Windows x64，Tkinter 桌面窗口 | 直接 WinUSB 采样、曲线、PD 开关、PPS 查询与设定 | 实机采样与空载 PPS 6 V 设置、7 V 恢复通过；PD 开关控件尚未独立实机验收 |
+| [.NET 10](samples/dotnet/README.md) | Windows x64，WinForms 源码，不打包 | 直接 WinUSB 采样、曲线、PD 开关、PPS 查询与设定 | 构建与实机只读采样通过；控制按钮尚未独立实机切换验收 |
 
-以上三个版本均不加载 `iot_parser.dll`。PD/PPS 开关研究和实测针对 C++ 与原厂 DLL；Delphi 7 的对应控件目前按实验功能提供。详情见[直接 WinUSB PPS 与 PD 开关实测](references/CC-Direct-PPS.md)。
+五个当前样例均不加载 `iot_parser.dll`。Delphi 7 的 PPS 功能由用户确认通过验收，完整测试数值未提供；Go 和 .NET 的控制按钮仍需独立实机验收。详情见[直接 WinUSB PPS 与 PD 开关实测](references/CC-Direct-PPS.md)。
 
 ## 当前开发版本：C++
 
-**当前主开发版本为 C++。** [C++ 直接 WinUSB 版本](samples/cpp/README.md)现已在本机设备上取得状态校准和 800 点采样帧，电压、电流、功率、曲线及 PPS 查询/调节均不依赖 `iot_parser.dll`。[采样协议](references/CC-Direct-WinUSB.md)和[PPS 调节实测](references/CC-Direct-PPS.md)记录帧布局与验证边界。.NET 与 Python 保留为既有对比样例。
+**当前主开发版本为 C++。** [C++ 直接 WinUSB 版本](samples/cpp/README.md)现已在本机设备上取得状态校准和 800 点采样帧，电压、电流、功率、曲线及 PPS 查询/调节均不依赖 `iot_parser.dll`。[采样协议](references/CC-Direct-WinUSB.md)和[PPS 调节实测](references/CC-Direct-PPS.md)记录帧布局与验证边界。其他语言作为功能对比样例。
 
 双击 `start-cpp-sample.bat`，使用本机便携式 Clang 工具链构建并打开 Win32/GDI 桌面程序。无需开发工具可使用 [Windows x64 便携包](dist/IoTPowerCC-Cpp-Win64.zip)。连接后软件回读 PD 状态与 PPS 范围，提供 PD 开启/关闭按钮；切换前必须确认输出端空载。PPS 范围有效、PD 已开启时可输入 mV/mA 并应用，软件显示设备回复和实测电压；不发送 ResourceMonitor 的 `0xF0` 指令。
 
-[Delphi 7 Win32 样例](samples/delphi7/README.md)与 C++ 样例现已互相补齐主要界面能力：两边都有六档读数平均、四档纵轴、10–60 秒时间窗口、每秒 1–20 帧刷新、PD 开关、PPS 查询与设定，以及启动无采样时的有限自动重连。C++ 的 PD/PPS 路径已有独立空载实测；Delphi 新增的 PD/PPS 控件已编译，完整切换及恢复尚未通过实机验收，详见各自说明。两者都直接使用 WinUSB，不依赖原厂 DLL。
+[Delphi 7 Win32 样例](samples/delphi7/README.md)与 C++ 样例现已互相补齐主要界面能力：两边都有六档读数平均、四档纵轴、10–60 秒时间窗口、每秒 1–20 帧刷新、PD 开关、PPS 查询与设定，以及启动无采样时的有限自动重连。C++ 的 PD/PPS 路径已有独立空载实测；Delphi PPS 功能已由用户确认验收，PD 开关完整恢复尚无独立记录，详见各自说明。两者都直接使用 WinUSB，不依赖原厂 DLL。
 
 **Go 对比样例：**双击 `start-go-sample.bat`，在默认浏览器打开本机界面。它直接通过 WinUSB 读取采样数据，显示电压、电流、功率和双刻度曲线。范围与验证状态见 [Go 样例说明](samples/go/README.md)。
 
-## Python 首版（v0.1）
+## Python 与 .NET 对比样例
 
-`app.py` 是 Windows 桌面实时监测程序，使用 64 位 Python 3.10+ 自带的 Tkinter，无需安装第三方绘图库。它只加载本目录 `IOTPower3.0.0.0/iot_parser.dll`，启动时核对已验证的 SHA256；现有第三方 DLL 继续只保留在本机，不纳入 Git。
+`app.py` 是 Windows 桌面实时监测程序，使用 Python 3.10+ 自带的 Tkinter，无需安装第三方绘图库。当前 `device.py` 直接调用 Windows SetupAPI 与 WinUSB，原厂 DLL 只保留作研究对照，不纳入 Git。
 
 在 Windows 中可双击 `start-iot-power-cc.bat` 启动；脚本会切换到项目目录并调用已安装的 Python。如果启动失败，窗口会保留错误信息。
 
@@ -38,11 +40,11 @@
 python app.py
 ```
 
-程序启动后选择 USB 设备并点击“连接”，可查看电压、电流、功率估算值及三条曲线；支持断开、刷新设备和 10 / 30 / 60 秒时间窗口。每个采样包读取 800 点，曲线按 100 点一组展示均值和峰谷。功率对每点按 `电压 × 电流` 计算后再求平均，避免直接将两项平均值相乘。
+程序启动后选择 USB 设备并点击“连接”，可查看电压、电流共用的双刻度曲线和功率估算值；支持六档平均、四种纵轴模式、时间与刷新速度拖动条，以及 PD 开关和 PPS 查询/设定。每包读取 800 点，功率逐点按 `电压 × 电流` 求均值；功率不进入曲线。Python 空载 PPS 6 V/200 mA 设置与 7 V/200 mA 恢复的实测电压约为 6.20 V 与 7.26 V，紧接设定后的 PPS 查询值有滞后一轮的现象。
 
-**.NET 对比样例：**双击 `start-dotnet-sample.bat`，在 [.NET 样例说明](samples/dotnet/README.md)中查看范围与单位边界。它把电压和电流放在同一张双刻度曲线上，功率只显示数值。**Delphi 7 直接 WinUSB 样例：**双击 `start-delphi7-sample.bat`；该 32 位程序不加载原厂 DLL，范围和实测见 [Delphi 7 样例说明](samples/delphi7/README.md)。
+**.NET 对比样例：**双击 `start-dotnet-sample.bat`，在 [.NET 样例说明](samples/dotnet/README.md)中查看范围与证据边界。它也直接使用 WinUSB，不打包为 Release 二进制。**Delphi 7 样例：**双击 `start-delphi7-sample.bat`，范围和实测见 [Delphi 7 样例说明](samples/delphi7/README.md)。
 
-**计量边界：**当前 CC 上，用户在相同负载下对照官方客户端确认：DLL 电流原值约 `993.2572` 时，客户端显示约 `993 mA / 1 A`。因此 Python 与 .NET 样例按 DLL 原值为 **mA** 处理，内部除以 1000 转为 A；C++ 直接版使用设备状态回复中的校准系数。功率按逐点 `V × A` 计算；例如 `4.8438 V × 993.2572 mA ≈ 4.811 W`。这确认了当前组合的数量级，绝对精度仍未用已知负载校准，也不能直接推广到其他 DLL 版本。曲线时间轴按 10 kHz 推算，不代表独立时间戳测量。PPS 空载实测只验证电压变化，未验证限流值。
+**计量边界：**历史 DLL 测试中，用户在相同负载下对照官方客户端确认：DLL 电流原值约 `993.2572` 时，客户端显示约 `993 mA / 1 A`。当前五种直接 WinUSB 样例均使用设备状态回复中的校准系数，不再读取 DLL 原值。功率按逐点 `V × A` 计算；绝对精度仍未用已知负载校准。曲线时间轴按 10 kHz 推算，不代表独立时间戳测量。PPS 空载实测只验证电压变化，未验证限流值。
 
 ## 当前结论
 

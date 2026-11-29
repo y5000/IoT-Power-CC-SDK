@@ -17,7 +17,7 @@ if not errorlevel 1 (
 
 if errorlevel 1 (
     echo.
-    echo Launch failed. Check 64-bit Python and the local IOTPower3.0.0.0 DLL.
+    echo Launch failed. Check Python and the CC WinUSB driver.
     pause
     exit /b 1
 )

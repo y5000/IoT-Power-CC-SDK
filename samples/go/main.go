@@ -83,6 +83,65 @@ func main() {
 		app.disconnect()
 		writeJSON(w, map[string]bool{"ok": true})
 	})
+	mux.HandleFunc("POST /api/query-pps", func(w http.ResponseWriter, r *http.Request) {
+		if !sameOrigin(w, r) {
+			return
+		}
+		if r.Header.Get("Content-Type") != "application/json" {
+			apiError(w, errors.New("JSON content type required"), 415)
+			return
+		}
+		if err := app.command(controlRequest{kind: "query"}); err != nil {
+			apiError(w, err, 409)
+			return
+		}
+		writeJSON(w, map[string]bool{"ok": true})
+	})
+	mux.HandleFunc("POST /api/set-pd", func(w http.ResponseWriter, r *http.Request) {
+		if !sameOrigin(w, r) {
+			return
+		}
+		var input struct {
+			On             bool `json:"on"`
+			OutputUnloaded bool `json:"outputUnloaded"`
+		}
+		if err := decodeInput(r, &input); err != nil {
+			apiError(w, err, 400)
+			return
+		}
+		if !input.OutputUnloaded {
+			apiError(w, errors.New("必须确认 CC 输出端空载"), 400)
+			return
+		}
+		if err := app.command(controlRequest{kind: "pd", on: input.On}); err != nil {
+			apiError(w, err, 409)
+			return
+		}
+		writeJSON(w, map[string]bool{"ok": true})
+	})
+	mux.HandleFunc("POST /api/set-pps", func(w http.ResponseWriter, r *http.Request) {
+		if !sameOrigin(w, r) {
+			return
+		}
+		var input struct {
+			Voltage       int  `json:"voltage"`
+			Current       int  `json:"current"`
+			ConfirmedPage bool `json:"confirmedPage"`
+		}
+		if err := decodeInput(r, &input); err != nil {
+			apiError(w, err, 400)
+			return
+		}
+		if !input.ConfirmedPage || input.Voltage < 0 || input.Voltage > 65535 || input.Current < 0 || input.Current > 65535 {
+			apiError(w, errors.New("确认 PPS 页面并输入有效 mV/mA"), 400)
+			return
+		}
+		if err := app.command(controlRequest{kind: "pps", voltage: uint16(input.Voltage), current: uint16(input.Current)}); err != nil {
+			apiError(w, err, 409)
+			return
+		}
+		writeJSON(w, map[string]bool{"ok": true})
+	})
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		log.Fatal(err)

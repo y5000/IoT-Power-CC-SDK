@@ -220,6 +220,26 @@ func (d *usbDevice) close() {
 	}
 }
 
+func (d *usbDevice) queryPps() error {
+	query := ppsQuery()
+	return d.transfer(false, query[:])
+}
+
+func (d *usbDevice) queryStatus() error {
+	query := statusQuery()
+	return d.transfer(false, query[:])
+}
+
+func (d *usbDevice) setPps(voltage, current uint16) error {
+	command := setPacket(voltage, current, true)
+	return d.transfer(false, command[:])
+}
+
+func (d *usbDevice) setPd(on bool) error {
+	command := setPacket(3300, 2000, on)
+	return d.transfer(false, command[:])
+}
+
 var errReadTimeout = errors.New("USB read timeout")
 
 func (d *usbDevice) transfer(read bool, buffer []byte) error {

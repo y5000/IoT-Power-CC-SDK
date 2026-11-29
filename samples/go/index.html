@@ -11,11 +11,12 @@ header{display:flex;align-items:baseline;gap:16px;margin-bottom:14px}h1{font-siz
 .bar,.card,.chart-panel{background:#fff;border:1px solid #dbe4ed;border-radius:9px;box-shadow:0 2px 8px #193b5a0b}
 .bar{display:flex;align-items:center;flex-wrap:wrap;gap:9px;padding:12px 14px}label{font-size:13px;color:#526579}
 select,button{font:inherit;font-size:14px;border-radius:5px;border:1px solid #b9c8d7;background:#fff;color:#17304b;padding:8px 11px;min-height:36px}
+input{font:inherit;font-size:13px;border:1px solid #b9c8d7;border-radius:5px;padding:6px;width:82px}input[type=range]{width:min(42vw,420px);padding:0} .settings{margin-top:9px} .settings strong{color:#244b69}
 select{min-width:155px}button{cursor:pointer}button:hover:not(:disabled){background:#edf5fc}button:disabled{opacity:.45;cursor:default}
 #connect{background:#0874c9;color:#fff;border-color:#0874c9}#connect:hover:not(:disabled){background:#0665ad}
 .spacer{flex:1}.status{display:flex;justify-content:space-between;gap:12px;margin:12px 1px;color:#38617e;font-size:13px;flex-wrap:wrap}
 .metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:12px}.card{padding:16px 20px;min-height:110px}.card small{color:#667b91}.value{font-size:36px;font-weight:700;margin-top:10px;white-space:nowrap}.value em{font-size:18px;font-style:normal;margin-left:5px}.blue{color:#1676b8}.green{color:#079764}.orange{color:#b8710a}
-.chart-panel{padding:12px 14px 16px}.chart-title{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:14px;font-weight:600;color:#244b69}.legend{font-weight:400;color:#5c6f83}.legend b{display:inline-block;width:13px;height:3px;vertical-align:middle;margin:0 4px 3px 12px}.legend .current{background:#218fd2}.legend .voltage{background:#e3458e}
+.chart-panel{padding:12px 14px 16px}.chart-title{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:14px;font-weight:600;color:#244b69}.legend{font-weight:400;color:#5c6f83}.legend b{display:inline-block;width:13px;height:3px;vertical-align:middle;margin:0 4px 3px 12px}.legend .current{background:#079764}.legend .voltage{background:#1676b8}
 canvas{display:block;width:100%;height:min(63vh,570px);min-height:320px;margin-top:10px}footer{font-size:12px;color:#74869a;padding-top:11px}
 @media(max-width:700px){.shell{padding:12px}.metrics{grid-template-columns:1fr}.card{min-height:90px}.value{font-size:29px}canvas{height:48vh}}
 </style>
@@ -26,21 +27,23 @@ canvas{display:block;width:100%;height:min(63vh,570px);min-height:320px;margin-t
   <div class="bar">
     <label for="device">USB 设备</label><select id="device"></select>
     <button id="refresh">刷新</button><button id="connect">连接</button><button id="disconnect">断开</button>
-    <div class="spacer"></div><label for="window">时间窗口</label>
-    <select id="window"><option value="10">10 秒</option><option value="30">30 秒</option><option value="60" selected>60 秒</option></select>
+    <div class="spacer"></div><label for="average">当前显示</label>
+    <select id="average"><option value="0">瞬时值</option><option value="1">秒平均</option><option value="60">分平均</option><option value="5">5秒平均</option><option value="10">10秒平均</option><option value="30">30秒平均</option></select>
   </div>
+  <div class="bar settings"><label for="axis">纵轴</label><select id="axis"><option value="auto">自适应</option><option value="peak">按最大值</option><option value="log">对数坐标</option><option value="manual">手动范围</option></select><label>I 最小/最大 A</label><input id="imin" type="number" value="0" step="any"><input id="imax" type="number" value="2" step="any"><label>V 最小/最大 V</label><input id="vmin" type="number" value="0" step="any"><input id="vmax" type="number" value="6" step="any"></div>
+  <div class="bar settings"><strong id="pdState">PD 状态未知</strong><button id="pdOn">开启 PD</button><button id="pdOff">关闭 PD</button><button id="queryPps">查询 PPS</button><label>电压 mV</label><input id="setVoltage" type="number" value="5000" step="1"><label>电流 mA</label><input id="setCurrent" type="number" value="200" step="1"><button id="setPps">应用 PPS</button><span id="ppsRange">尚未查询 PPS 范围</span></div>
   <div class="status"><span id="status">正在查找设备…</span><span id="counts">包 0 · 缺号 0 · 重复 0 · 倒序 0</span></div>
   <div class="metrics">
     <div class="card"><small>电压（包均值）</small><div class="value blue" id="voltage">—</div></div>
     <div class="card"><small>电流（包均值）</small><div class="value green" id="current">—</div></div>
     <div class="card"><small>功率（逐点乘积均值）</small><div class="value orange" id="power">—</div></div>
   </div>
-  <div class="chart-panel"><div class="chart-title"><span>电压与电流曲线</span><span class="legend"><b class="current"></b>电流（左轴）<b class="voltage"></b>电压（右轴） · 功率仅显示读数</span></div><canvas id="chart"></canvas></div>
-  <footer>约 10 kHz 时间轴基于已测设备的采样率估算。Go 样例只发送状态查询，不提供 PPS 设置或输出控制。</footer>
+  <div class="chart-panel"><div class="chart-title"><span>电压与电流曲线</span><span class="legend"><b class="current"></b>电流（左轴）<b class="voltage"></b>电压（右轴） · 功率仅显示读数</span></div><canvas id="chart"></canvas><div><label>时间窗口 <span id="windowLabel">60</span> 秒</label><input id="window" type="range" min="10" max="60" value="60"></div><div><label>图表刷新 <span id="refreshLabel">10</span> 帧/秒</label><input id="refreshSpeed" type="range" min="1" max="20" value="10"></div></div>
+  <footer>约 10 kHz 时间轴基于已测设备的采样率估算。PD 切换前请确认输出端空载；PPS 设置前请核对 CC 页面及输出设备允许的电压。</footer>
 </div>
 <script>
 const $=id=>document.getElementById(id);
-let session=0, nextSeq=0, history=[], state=null, polling=false;
+let session=0, nextSeq=0, history=[], state=null, polling=false, lastDraw=0;
 const units={voltage:'V',current:'mA',power:'W'};
 function engineering(value,kind){
   const absolute=Math.abs(value), base=kind==='current'?value*1000:value;
@@ -73,6 +76,12 @@ async function command(action,data={}){
   try{await getJSON('/api/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});await poll()}
   catch(e){$('status').textContent='操作失败：'+e.message}
 }
+function displayed(kind){
+  const seconds=Number($('average').value);
+  if(!seconds||!history.length)return state[kind];
+  const end=history[history.length-1].time, rows=history.filter(x=>x.time>=end-seconds);
+  return rows.length?rows.reduce((sum,x)=>sum+x[kind],0)/rows.length:state[kind];
+}
 async function poll(){
   if(polling)return;polling=true;
   try{
@@ -82,12 +91,18 @@ async function poll(){
     if(history.length>6200)history=history.slice(-6200);
     state=value;$('status').textContent=value.status;
     $('counts').textContent=`包 ${value.packets} · 缺号 ${value.missing} · 重复 ${value.duplicate} · 倒序 ${value.reverse}`;
-    showNumber('voltage',value.voltage,'voltage',value.packets>0);
-    showNumber('current',value.current,'current',value.packets>0);
-    showNumber('power',value.power,'power',value.packets>0);
+    showNumber('voltage',displayed('voltage'),'voltage',value.packets>0);
+    showNumber('current',displayed('current'),'current',value.packets>0);
+    showNumber('power',displayed('power'),'power',value.packets>0);
     $('connect').disabled=value.running||!$('device').value;
     $('disconnect').disabled=!value.running;
-    draw();
+    $('device').disabled=value.running;$('refresh').disabled=value.running;
+    const p=value.pps;$('pdState').textContent=p.known?(p.on?'PD 已开启':'PD 已关闭'):'PD 状态未知';
+    $('ppsRange').textContent=p.known?(p.supported?`PPS ${p.minVoltageMv}–${p.maxVoltageMv} mV / ${p.minCurrentMa}–${p.maxCurrentMa} mA`:'未报告 PPS 支持'):'尚未查询 PPS 范围';
+    for(const id of ['pdOn','pdOff'])$(id).disabled=!value.running||value.packets===0||!p.known;
+    $('queryPps').disabled=!value.running||value.packets===0;
+    $('setPps').disabled=!value.running||value.packets===0||!p.known||!p.on||!p.supported;
+    if(Date.now()-lastDraw>=1000/Number($('refreshSpeed').value)){draw();lastDraw=Date.now()}
   }catch(e){$('status').textContent='本地服务连接失败：'+e.message}
   finally{polling=false}
 }
@@ -101,15 +116,27 @@ function draw(){
   const seconds=Number($('window').value),end=history.length?history[history.length-1].time:0,start=end-seconds;
   const points=history.filter(x=>x.time>=start&&x.time<=end);
   let vmin=0,vmax=5.5,imin=0,imax=1;
-  if(points.length){vmin=Math.min(...points.map(x=>x.voltageMin));vmax=Math.max(...points.map(x=>x.voltageMax));imin=Math.min(...points.map(x=>x.currentMin));imax=Math.max(...points.map(x=>x.currentMax));}
+  const mode=$('axis').value, source=mode==='peak'?history:points;
+  if(source.length){vmin=Math.min(...source.map(x=>x.voltageMin));vmax=Math.max(...source.map(x=>x.voltageMax));imin=Math.min(...source.map(x=>x.currentMin));imax=Math.max(...source.map(x=>x.currentMax));}
   function bounds(a,b){let span=b-a;if(span<0.01)span=Math.max(0.1,Math.abs(a)*0.1);return [a-span*0.08,b+span*0.08]}
-  [vmin,vmax]=bounds(vmin,vmax);[imin,imax]=bounds(imin,imax);
+  if(mode==='manual'){
+    const input=['vmin','vmax','imin','imax'].map(id=>Number($(id).value));
+    if(input.every(Number.isFinite)&&input[0]<input[1]&&input[2]<input[3])[vmin,vmax,imin,imax]=input;
+    else{[vmin,vmax]=bounds(vmin,vmax);[imin,imax]=bounds(imin,imax)}
+  }else if(mode==='log'){
+    const positive=(field)=>source.map(x=>x[field]).filter(x=>x>0);
+    const vs=[...positive('voltageMin'),...positive('voltageMax')],is=[...positive('currentMin'),...positive('currentMax')];
+    [vmin,vmax]=vs.length?[Math.min(...vs),Math.max(...vs)]:[.001,1];
+    [imin,imax]=is.length?[Math.min(...is),Math.max(...is)]:[.000001,1];
+    if(vmin===vmax)vmax=vmin*10;if(imin===imax)imax=imin*10;
+  }else{[vmin,vmax]=bounds(vmin,vmax);[imin,imax]=bounds(imin,imax)}
+  const axisValue=(low,high,f)=>mode==='log'?Math.exp(Math.log(high)*(1-f)+Math.log(low)*f):high-(high-low)*f;
   const currentScale=units.current==='mA'?1000:1, currentLabel=units.current;
   c.lineWidth=1;c.font='12px Segoe UI';
   for(let i=0;i<=5;i++){
     const y=top+(bottom-top)*i/5;c.strokeStyle='#e1e8ef';c.beginPath();c.moveTo(left,y);c.lineTo(right,y);c.stroke();
-    c.fillStyle='#687f94';c.textAlign='right';c.fillText(((imax-(imax-imin)*i/5)*currentScale).toFixed(currentScale===1000?0:2),left-8,y+4);
-    c.textAlign='left';c.fillText((vmax-(vmax-vmin)*i/5).toFixed(2),right+8,y+4);
+    c.fillStyle='#687f94';c.textAlign='right';c.fillText((axisValue(imin,imax,i/5)*currentScale).toFixed(currentScale===1000?0:2),left-8,y+4);
+    c.textAlign='left';c.fillText(axisValue(vmin,vmax,i/5).toFixed(2),right+8,y+4);
   }
   for(let i=0;i<=5;i++){
     const x=left+(right-left)*i/5;c.strokeStyle='#e1e8ef';c.beginPath();c.moveTo(x,top);c.lineTo(x,bottom);c.stroke();
@@ -117,7 +144,7 @@ function draw(){
   }
   c.fillStyle='#4a6680';c.textAlign='left';c.fillText('电流 '+currentLabel,left,12);c.textAlign='right';c.fillText('电压 V',right,12);
   if(!points.length)return;
-  const xOf=t=>left+(t-start)/seconds*(right-left),yV=v=>bottom-(v-vmin)/(vmax-vmin)*(bottom-top),yI=i=>bottom-(i-imin)/(imax-imin)*(bottom-top);
+  const xOf=t=>left+(t-start)/seconds*(right-left),scale=(x,a,b)=>mode==='log'?(x>0?Math.log(x/a)/Math.log(b/a):NaN):(x-a)/(b-a),yV=v=>bottom-scale(v,vmin,vmax)*(bottom-top),yI=i=>bottom-scale(i,imin,imax)*(bottom-top);
   // Aggregate each visible column; keep peaks even when the window holds 6000 buckets.
   const columns=new Map();
   for(const p of points){const x=Math.floor(xOf(p.time));if(x<left||x>right)continue;
@@ -125,11 +152,18 @@ function draw(){
     else{col.vmin=Math.min(col.vmin,p.voltageMin);col.vmax=Math.max(col.vmax,p.voltageMax);col.imin=Math.min(col.imin,p.currentMin);col.imax=Math.max(col.imax,p.currentMax);col.v+=p.voltage;col.i+=p.current;col.n++}
   }
   const ordered=[...columns].sort((a,b)=>a[0]-b[0]);
-  c.strokeStyle='#69b6e6';c.lineWidth=1;c.beginPath();for(const [x,p] of ordered){c.moveTo(x+.5,yI(p.imin));c.lineTo(x+.5,yI(p.imax))}c.stroke();
-  c.strokeStyle='#187fc4';c.lineWidth=1.5;c.beginPath();ordered.forEach(([x,p],i)=>{const y=yI(p.i/p.n);i?c.lineTo(x,y):c.moveTo(x,y)});c.stroke();
-  c.strokeStyle='#e3458e';c.lineWidth=1.5;c.beginPath();ordered.forEach(([x,p],i)=>{const y=yV(p.v/p.n);i?c.lineTo(x,y):c.moveTo(x,y)});c.stroke();
+  c.strokeStyle='#71c6a6';c.lineWidth=1;c.beginPath();for(const [x,p] of ordered){if(Number.isFinite(yI(p.imin))&&Number.isFinite(yI(p.imax))){c.moveTo(x+.5,yI(p.imin));c.lineTo(x+.5,yI(p.imax))}}c.stroke();
+  c.strokeStyle='#079764';c.lineWidth=1.5;c.beginPath();let first=true;ordered.forEach(([x,p])=>{const y=yI(p.i/p.n);if(Number.isFinite(y)){first?c.moveTo(x,y):c.lineTo(x,y);first=false}else first=true});c.stroke();
+  c.strokeStyle='#1676b8';c.lineWidth=1.5;c.beginPath();first=true;ordered.forEach(([x,p])=>{const y=yV(p.v/p.n);if(Number.isFinite(y)){first?c.moveTo(x,y):c.lineTo(x,y);first=false}else first=true});c.stroke();
 }
-$('refresh').onclick=refresh;$('connect').onclick=()=>command('connect',{id:$('device').value});$('disconnect').onclick=()=>command('disconnect');$('window').onchange=draw;
+$('refresh').onclick=refresh;$('connect').onclick=()=>command('connect',{id:$('device').value});$('disconnect').onclick=()=>command('disconnect');$('window').oninput=()=>{$('windowLabel').textContent=$('window').value;draw()};
+$('refreshSpeed').oninput=()=>$('refreshLabel').textContent=$('refreshSpeed').value;
+$('average').onchange=poll;$('axis').onchange=draw;for(const id of ['imin','imax','vmin','vmax'])$(id).onchange=draw;
+$('queryPps').onclick=()=>command('query-pps');
+for(const [id,on] of [['pdOn',true],['pdOff',false]])$(id).onclick=()=>{if(confirm('请确认 CC 输出端空载，再切换 PD。'))command('set-pd',{on,outputUnloaded:true})};
+$('setPps').onclick=()=>{const voltage=Number($('setVoltage').value),current=Number($('setCurrent').value),p=state?.pps;
+ if(!p||voltage<p.minVoltageMv||voltage>p.maxVoltageMv||current<p.minCurrentMa||current>p.maxCurrentMa){$('status').textContent='PPS 设定超出设备范围';return}
+ if(confirm(`请确认 CC 位于 PPS 页面，输出设备可承受 ${voltage} mV / ${current} mA。`))command('set-pps',{voltage,current,confirmedPage:true})};
 refresh().then(poll);setInterval(poll,100);addEventListener('resize',draw);
 </script>
 </body>

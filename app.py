@@ -1,13 +1,14 @@
-"""First graphical monitor for IoT Power CC (IOTPower 3.0.0.0)."""
+"""Direct WinUSB graphical monitor for IoT Power CC."""
 
 from __future__ import annotations
 
 import queue
+import math
 import threading
 import time
 import tkinter as tk
 from collections import deque
-from tkinter import ttk
+from tkinter import messagebox, ttk
 
 from device import Bucket, DeviceError, IoTPowerDevice, SAMPLES_PER_PACKET
 
@@ -23,13 +24,14 @@ COLORS = {"voltage": "#5bc0ff", "current": "#7be0a3", "power": "#ffbf73"}
 class MonitorApp:
     def __init__(self, root: tk.Tk):
         self.root = root
-        self.root.title("IoT Power CC · Python 首版")
+        self.root.title("IoT Power CC · Python WinUSB")
         self.root.geometry("1120x830")
         self.root.minsize(850, 700)
         self.root.configure(bg=BG)
 
         self.device = IoTPowerDevice()
         self.events: queue.SimpleQueue[tuple] = queue.SimpleQueue()
+        self.commands: queue.SimpleQueue[tuple] = queue.SimpleQueue()
         self.stop_event = threading.Event()
         self.worker: threading.Thread | None = None
         self.closing = False
@@ -40,9 +42,23 @@ class MonitorApp:
         self.duplicate_ids = 0
         self.reverse_ids = 0
         self.buckets: deque[Bucket] = deque(maxlen=6_500)
+        self.readings: deque[tuple[float, float, float, float]] = deque(maxlen=1000)
+        self.pps_info: dict | None = None
+        self.unit_choice = {"voltage": "V", "current": "mA", "power": "mW"}
 
         self.device_var = tk.StringVar()
-        self.window_var = tk.StringVar(value="10 秒")
+        self.window_var = tk.IntVar(value=10)
+        self.refresh_var = tk.IntVar(value=10)
+        self.average_var = tk.StringVar(value="瞬时值")
+        self.axis_var = tk.StringVar(value="自适应")
+        self.pd_var = tk.StringVar(value="PD 状态未知")
+        self.pps_var = tk.StringVar(value="尚未查询 PPS 范围")
+        self.set_voltage = tk.StringVar(value="5000")
+        self.set_current = tk.StringVar(value="200")
+        self.manual_current_min = tk.StringVar(value="0")
+        self.manual_current_max = tk.StringVar(value="2")
+        self.manual_voltage_min = tk.StringVar(value="0")
+        self.manual_voltage_max = tk.StringVar(value="6")
         self.status_var = tk.StringVar(value="正在查找 USB 设备…")
         self.info_var = tk.StringVar(value="等待连接")
         self.voltage_var = tk.StringVar(value="—")
@@ -52,7 +68,7 @@ class MonitorApp:
         self._build_ui()
         self.refresh_devices()
         self.root.after(80, self._drain_events)
-        self.root.after(200, self._redraw)
+        self.root.after(100, self._redraw)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
     def _build_ui(self) -> None:
@@ -60,7 +76,7 @@ class MonitorApp:
         header.pack(fill="x")
         tk.Label(header, text="IoT Power CC", bg=BG, fg=TEXT,
                  font=("Microsoft YaHei UI", 20, "bold")).pack(side="left")
-        tk.Label(header, text="实时监测 · v0.1", bg=BG, fg=MUTED,
+        tk.Label(header, text="直接 WinUSB · 无原厂 DLL", bg=BG, fg=MUTED,
                  font=("Microsoft YaHei UI", 10)).pack(side="left", padx=16, pady=(8, 0))
 
         controls = tk.Frame(self.root, bg=PANEL, padx=18, pady=12)
@@ -75,12 +91,32 @@ class MonitorApp:
         self.connect_button.pack(side="left", padx=(0, 8))
         self.stop_button = ttk.Button(controls, text="断开", command=self._disconnect, state="disabled")
         self.stop_button.pack(side="left")
-        tk.Label(controls, text="时间窗口", bg=PANEL, fg=MUTED,
-                 font=("Microsoft YaHei UI", 10)).pack(side="right", padx=(8, 0))
-        self.window_box = ttk.Combobox(controls, textvariable=self.window_var,
-                                       values=("10 秒", "30 秒", "60 秒"),
-                                       width=7, state="readonly")
-        self.window_box.pack(side="right", padx=(0, 8))
+        tk.Label(controls, text="当前显示", bg=PANEL, fg=MUTED).pack(side="right", padx=(8, 0))
+        ttk.Combobox(controls, textvariable=self.average_var, width=10, state="readonly",
+                     values=("瞬时值", "秒平均", "分平均", "5秒平均", "10秒平均", "30秒平均")).pack(side="right")
+
+        settings = tk.Frame(self.root, bg=PANEL, padx=18, pady=7)
+        settings.pack(fill="x", padx=20, pady=(5, 0))
+        tk.Label(settings, text="纵轴", bg=PANEL, fg=MUTED).pack(side="left")
+        ttk.Combobox(settings, textvariable=self.axis_var, width=12, state="readonly",
+                     values=("自适应", "按最大值", "对数", "手动范围")).pack(side="left", padx=(5, 9))
+        for label, variable in (("I最小A", self.manual_current_min), ("I最大A", self.manual_current_max),
+                                ("V最小V", self.manual_voltage_min), ("V最大V", self.manual_voltage_max)):
+            tk.Label(settings, text=label, bg=PANEL, fg=MUTED).pack(side="left")
+            ttk.Entry(settings, textvariable=variable, width=5).pack(side="left", padx=(2, 7))
+
+        pd = tk.Frame(self.root, bg=PANEL, padx=18, pady=7)
+        pd.pack(fill="x", padx=20, pady=(5, 0))
+        tk.Label(pd, textvariable=self.pd_var, bg=PANEL, fg=TEXT).pack(side="left", padx=(0, 12))
+        ttk.Button(pd, text="开启 PD", command=lambda: self._pd_command(True)).pack(side="left", padx=3)
+        ttk.Button(pd, text="关闭 PD", command=lambda: self._pd_command(False)).pack(side="left", padx=3)
+        ttk.Button(pd, text="查询 PPS", command=self._query_pps).pack(side="left", padx=12)
+        tk.Label(pd, text="mV", bg=PANEL, fg=MUTED).pack(side="left")
+        ttk.Entry(pd, textvariable=self.set_voltage, width=7).pack(side="left", padx=3)
+        tk.Label(pd, text="mA", bg=PANEL, fg=MUTED).pack(side="left")
+        ttk.Entry(pd, textvariable=self.set_current, width=7).pack(side="left", padx=3)
+        ttk.Button(pd, text="应用 PPS", command=self._apply_pps).pack(side="left", padx=10)
+        tk.Label(pd, textvariable=self.pps_var, bg=PANEL, fg=MUTED).pack(side="left")
 
         status = tk.Frame(self.root, bg=BG, padx=22, pady=9)
         status.pack(fill="x")
@@ -101,17 +137,23 @@ class MonitorApp:
 
         plots = tk.Frame(self.root, bg=BG, padx=20)
         plots.pack(fill="both", expand=True)
-        self.canvases: dict[str, tk.Canvas] = {}
-        for metric in ("voltage", "current", "power"):
-            canvas = tk.Canvas(plots, bg=PANEL, highlightthickness=0, height=170)
-            canvas.pack(fill="both", expand=True, pady=(0, 7))
-            self.canvases[metric] = canvas
+        self.chart = tk.Canvas(plots, bg=PANEL, highlightthickness=0)
+        self.chart.pack(fill="both", expand=True, pady=(0, 7))
+        sliders = tk.Frame(self.root, bg=BG, padx=22)
+        sliders.pack(fill="x")
+        tk.Label(sliders, text="时间窗口 10–60 秒", bg=BG, fg=MUTED).grid(row=0, column=0, sticky="w")
+        tk.Scale(sliders, from_=10, to=60, orient="horizontal", variable=self.window_var,
+                 bg=BG, fg=TEXT, highlightthickness=0).grid(row=0, column=1, sticky="ew")
+        tk.Label(sliders, text="刷新 1–20 帧/秒", bg=BG, fg=MUTED).grid(row=1, column=0, sticky="w")
+        tk.Scale(sliders, from_=1, to=20, orient="horizontal", variable=self.refresh_var,
+                 bg=BG, fg=TEXT, highlightthickness=0).grid(row=1, column=1, sticky="ew")
+        sliders.columnconfigure(1, weight=1)
 
         footer = tk.Frame(self.root, bg=BG, padx=22, pady=8)
         footer.pack(fill="x")
         tk.Label(footer, text="每包 800 点；曲线按 10 kHz 推算时间，显示 10 ms 分桶均值及峰谷。",
                  bg=BG, fg=MUTED, font=("Microsoft YaHei UI", 9)).pack(anchor="w")
-        tk.Label(footer, text="当前 CC 的 DLL 电流原值按 mA 处理；功率逐点按 V × A 计算，绝对精度待校准。",
+        tk.Label(footer, text="电压/电流同图双刻度；功率不入曲线。PD 切换前请确认输出空载。",
                  bg=BG, fg=MUTED, font=("Microsoft YaHei UI", 9)).pack(anchor="w")
 
     @staticmethod
@@ -124,9 +166,35 @@ class MonitorApp:
         row.pack(anchor="w", pady=(4, 0))
         tk.Label(row, textvariable=variable, bg=PANEL, fg=color,
                  font=("Segoe UI", 27, "bold")).pack(side="left")
-        tk.Label(row, text=unit, bg=PANEL, fg=MUTED,
-                 font=("Segoe UI", 12)).pack(side="left", padx=(7, 0), pady=(13, 0))
         return frame
+
+    def _query_pps(self) -> None:
+        if self.active:
+            self.commands.put(("query",))
+
+    def _pd_command(self, enabled: bool) -> None:
+        if not self.active or self.packet_count == 0 or self.pps_info is None:
+            self._set_status("需先连接并取得有效采样和 PD 状态", error=True)
+            return
+        action = "开启" if enabled else "关闭"
+        if messagebox.askyesno("确认输出空载", f"{action} PD 前，请确认 CC 输出端没有连接手机或其他负载。继续？"):
+            self.commands.put(("pd", enabled))
+
+    def _apply_pps(self) -> None:
+        p = self.pps_info
+        if not self.active or self.packet_count == 0 or not p or not p["on"] or not p["supported"]:
+            self._set_status("需先连接、取得采样并确认 PD/PPS 支持", error=True)
+            return
+        try:
+            voltage, current = int(self.set_voltage.get()), int(self.set_current.get())
+        except ValueError:
+            self._set_status("PPS 设定需输入整数 mV/mA", error=True)
+            return
+        if not p["min_voltage"] <= voltage <= p["max_voltage"] or not p["min_current"] <= current <= p["max_current"]:
+            self._set_status("PPS 设定超出设备回报范围", error=True)
+            return
+        if messagebox.askyesno("确认 PPS 设置", f"请确认 CC 处于 PPS 页面，输出设备可承受 {voltage} mV / {current} mA。继续？"):
+            self.commands.put(("pps", voltage, current))
 
     def refresh_devices(self) -> None:
         if self.active:
@@ -156,6 +224,10 @@ class MonitorApp:
         self.stop_event.clear()
         self.packet_count = self.missing_ids = self.duplicate_ids = self.reverse_ids = 0
         self.buckets.clear()
+        self.readings.clear()
+        self.pps_info = None
+        self.pd_var.set("PD 状态未知")
+        self.pps_var.set("尚未查询 PPS 范围")
         self.voltage_var.set("—")
         self.current_var.set("—")
         self.power_var.set("—")
@@ -180,12 +252,49 @@ class MonitorApp:
         try:
             self.device.open_usb(device_id)
             self.events.put(("connected", device_id))
+            started = time.monotonic()
+            last_query = started
+            retries = 0
+            pps_requested = False
+            pending_set_reply = False
             while not self.stop_event.is_set():
+                while not self.commands.empty():
+                    command = self.commands.get_nowait()
+                    if command[0] == "query":
+                        self.device.send(8)
+                    elif command[0] == "pd":
+                        self.device.send(6, 3300, 2000, command[1])
+                        pending_set_reply = True
+                    elif command[0] == "pps":
+                        self.device.send(6, command[1], command[2], True)
+                        pending_set_reply = True
+                    self.events.put(("command", command[0]))
                 result = self.device.parse()
-                if result == 255:
-                    raise DeviceError("设备已断开（iot_parse 返回 255）")
+                now = time.monotonic()
+                if result == 4 and not pps_requested:
+                    self.device.send(8)
+                    pps_requested = True
+                if result == 8:
+                    self.events.put(("pps", self.device.pps))
+                if result == 6:
+                    self.events.put(("reply",))
+                    if pending_set_reply:
+                        self.device.send(8)
+                        pending_set_reply = False
+                if self.packet_count == 0 and now - started >= 3 and now - last_query >= 3:
+                    self.device.send(4)
+                    last_query = now
+                if self.packet_count == 0 and now - started >= 9:
+                    if retries >= 2:
+                        raise DeviceError("USB 已连接但 9 秒内没有采样，自动重连两次仍失败")
+                    retries += 1
+                    self.events.put(("reconnect", retries))
+                    self.device.close()
+                    self.device.open_usb(device_id)
+                    started = last_query = time.monotonic()
+                    pps_requested = False
+                    continue
                 if result == 0:
-                    time.sleep(0.002)
                     continue
                 if result != 1:
                     continue
@@ -227,12 +336,24 @@ class MonitorApp:
                 self.duplicate_ids += duplicate
                 self.reverse_ids += reverse
                 self.buckets.extend(packet.buckets)
-                self.voltage_var.set(f"{packet.voltage:.4f}")
-                self.current_var.set(f"{packet.current * 1000:.3f}")
-                self.power_var.set(f"{packet.power * 1000:.3f}")
+                now = time.monotonic()
+                self.readings.append((now, packet.voltage, packet.current, packet.power))
+                self._update_readings()
                 self.info_var.set(
                     f"包 {self.packet_count} · 缺号 {self.missing_ids} · 重复 {self.duplicate_ids} · 倒序 {self.reverse_ids}"
                 )
+            elif kind == "pps":
+                self.pps_info = event[1]
+                p = self.pps_info
+                if p:
+                    self.pd_var.set("PD 已开启" if p["on"] else "PD 已关闭")
+                    self.pps_var.set(f"PPS {p['min_voltage']}–{p['max_voltage']} mV / {p['min_current']}–{p['max_current']} mA" if p["supported"] else "设备未报告 PPS 支持")
+            elif kind == "reply":
+                self._set_status("设备已回复设置命令；请核对 CC 屏幕和实际电压")
+            elif kind == "command":
+                self._set_status(f"已发送 {event[1]} 命令，等待设备回复")
+            elif kind == "reconnect":
+                self._set_status(f"无采样，正在自动重连第 {event[1]} 次")
             elif kind == "error":
                 self.last_error = True
                 self._set_status(event[1], error=True)
@@ -251,17 +372,124 @@ class MonitorApp:
         self.status_var.set(message)
         self.status_label.configure(fg="#ff8e91" if error else COLORS["current"])
 
+    def _update_readings(self) -> None:
+        if not self.readings:
+            return
+        duration = {"瞬时值": 0, "秒平均": 1, "分平均": 60,
+                    "5秒平均": 5, "10秒平均": 10, "30秒平均": 30}[self.average_var.get()]
+        now = self.readings[-1][0]
+        rows = list(self.readings)[-1:] if duration == 0 else [r for r in self.readings if r[0] >= now - duration]
+        for metric, variable, column in (("voltage", self.voltage_var, 1),
+                                          ("current", self.current_var, 2), ("power", self.power_var, 3)):
+            value = sum(r[column] for r in rows) / len(rows)
+            current = self.unit_choice[metric]
+            if metric == "current":
+                if current == "mA" and abs(value) >= 1.2:
+                    current = "A"
+                elif current == "A" and abs(value) <= 0.98:
+                    current = "mA"
+                scaled = value * 1000 if current == "mA" else value
+            else:
+                normal, small = ("V", "mV") if metric == "voltage" else ("W", "mW")
+                if current == normal and abs(value) < 0.98:
+                    current = small
+                elif current == small and abs(value) >= 1.2:
+                    current = normal
+                scaled = value * 1000 if current == small else value
+            self.unit_choice[metric] = current
+            variable.set(f"{scaled:.4f} {current}")
+
     def _redraw(self) -> None:
-        try:
-            window = int(self.window_var.get().split()[0])
-        except (ValueError, IndexError):
-            window = 10
-        data = tuple(self.buckets)
-        self._draw_plot(self.canvases["voltage"], data, "voltage", "电压", "V", 1.0, window)
-        self._draw_plot(self.canvases["current"], data, "current", "电流", "mA", 1000.0, window)
-        self._draw_plot(self.canvases["power"], data, "power", "功率估算", "mW", 1000.0, window)
+        self._update_readings()
+        key = (self.packet_count, self.window_var.get(), self.axis_var.get(),
+               self.chart.winfo_width(), self.chart.winfo_height(),
+               self.manual_current_min.get(), self.manual_current_max.get(),
+               self.manual_voltage_min.get(), self.manual_voltage_max.get())
+        if key != getattr(self, "_last_plot_key", None):
+            self._last_plot_key = key
+            self._draw_combined()
         if not self.closing:
-            self.root.after(200, self._redraw)
+            self.root.after(max(50, 1000 // self.refresh_var.get()), self._redraw)
+
+    def _draw_combined(self) -> None:
+        canvas = self.chart
+        canvas.delete("all")
+        width, height = canvas.winfo_width(), canvas.winfo_height()
+        if width < 200 or height < 150:
+            return
+        left, right, top, bottom = 75, width - 75, 32, height - 35
+        window = self.window_var.get()
+        data = tuple(self.buckets)
+        end = data[-1].seconds if data else 0
+        start = end - window
+        visible = [b for b in data if b.seconds >= start]
+        axis = self.axis_var.get()
+
+        def bounds(metric: str) -> tuple[float, float]:
+            source = data if axis == "按最大值" else visible
+            if axis == "手动范围":
+                try:
+                    low = float(self.manual_current_min.get() if metric == "current" else self.manual_voltage_min.get())
+                    high = float(self.manual_current_max.get() if metric == "current" else self.manual_voltage_max.get())
+                    if low < high:
+                        return low, high
+                except ValueError:
+                    pass
+            if not source:
+                return (0, 1) if metric == "current" else (0, 6)
+            lows = [getattr(b, metric + "_min") for b in source]
+            highs = [getattr(b, metric + "_max") for b in source]
+            low, high = min(lows), max(highs)
+            if axis == "对数":
+                positive = [x for x in lows + highs if x > 0]
+                return (min(positive), max(positive)) if len(positive) > 1 and min(positive) < max(positive) else (0.001, 1)
+            pad = max((high - low) * 0.08, abs(high) * 0.01, 0.001)
+            return low - pad, high + pad
+
+        i_low, i_high = bounds("current")
+        v_low, v_high = bounds("voltage")
+        def y(value: float, low: float, high: float) -> float | None:
+            if axis == "对数":
+                if value <= 0:
+                    return None
+                value, low, high = math.log10(value), math.log10(low), math.log10(high)
+            return bottom - (value - low) * (bottom - top) / (high - low)
+
+        for fraction in (0, .25, .5, .75, 1):
+            yy = top + (bottom - top) * fraction
+            canvas.create_line(left, yy, right, yy, fill=GRID)
+            def label(a: float, b: float) -> float:
+                return 10 ** (math.log10(b) * (1-fraction) + math.log10(a) * fraction) if axis == "对数" else b - (b-a) * fraction
+            canvas.create_text(left-6, yy, text=f"{label(i_low,i_high)*1000:.3g}", anchor="e", fill=COLORS["current"])
+            canvas.create_text(right+6, yy, text=f"{label(v_low,v_high):.3g}", anchor="w", fill=COLORS["voltage"])
+        canvas.create_text(left, 14, text="电流 (mA)", anchor="w", fill=COLORS["current"])
+        canvas.create_text(right, 14, text="电压 (V)", anchor="e", fill=COLORS["voltage"])
+        for fraction in (0, .25, .5, .75, 1):
+            x = left + (right-left)*fraction
+            canvas.create_line(x, top, x, bottom, fill=GRID)
+            canvas.create_text(x, bottom+17, text=f"{start+window*fraction:.0f}s", fill=MUTED)
+        if not visible:
+            canvas.create_text((left+right)/2, (top+bottom)/2, text="等待采样数据", fill=MUTED)
+            return
+        grouped: dict[int, list[Bucket]] = {}
+        for b in visible:
+            x = round(left + (b.seconds-start)/window * (right-left))
+            if left <= x <= right:
+                grouped.setdefault(x, []).append(b)
+        for metric, color, low, high in (("current", COLORS["current"], i_low, i_high),
+                                         ("voltage", COLORS["voltage"], v_low, v_high)):
+            points = []
+            for x, rows in sorted(grouped.items()):
+                avg = sum(getattr(r, metric) for r in rows) / len(rows)
+                yy = y(avg, low, high)
+                ymin = y(min(getattr(r, metric+"_min") for r in rows), low, high)
+                ymax = y(max(getattr(r, metric+"_max") for r in rows), low, high)
+                if ymin is not None and ymax is not None:
+                    canvas.create_line(x, ymin, x, ymax, fill=color)
+                if yy is not None:
+                    points.extend((x, yy))
+            if len(points) >= 4:
+                canvas.create_line(*points, fill=color, width=2)
 
     @staticmethod
     def _draw_plot(canvas: tk.Canvas, data: tuple[Bucket, ...], metric: str,
