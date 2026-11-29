@@ -32,3 +32,8 @@ __pycache__/
 
 # Local Go build outputs.
 /samples/go/build/
+
+# Local Delphi 7 build outputs.
+/samples/delphi7/build/
+/samples/delphi7/*.dcu
+/samples/delphi7/*.~*

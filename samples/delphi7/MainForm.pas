@@ -1,0 +1,551 @@
+unit MainForm;
+
+interface
+
+uses Windows, SysUtils, Classes, SyncObjs, Math, Forms, Controls, StdCtrls,
+  ExtCtrls, Graphics, CCWinUSB;
+
+type
+  TBucket = record
+    Time, Voltage, VoltageMin, VoltageMax: Double;
+    Current, CurrentMin, CurrentMax: Double;
+  end;
+
+  TSampleStore = class
+  public
+    Lock: TCriticalSection;
+    Items: array[0..6199] of TBucket;
+    Head, Count: Integer;
+    Voltage, Current, Power: Double;
+    Packets, Missing, Duplicate, Reverse: Cardinal;
+    Status: string;
+    Running: Boolean;
+    constructor Create;
+    destructor Destroy; override;
+    procedure Reset(const DeviceID: string);
+    procedure Add(const Item: TBucket);
+  end;
+
+  TSamplerThread = class(TThread)
+  private
+    FStore: TSampleStore;
+    FDeviceID: string;
+  protected
+    procedure Execute; override;
+  public
+    constructor Create(Store: TSampleStore; const DeviceID: string);
+  end;
+
+  TMainWindow = class(TForm)
+  private
+    FStore: TSampleStore;
+    FWorker: TSamplerThread;
+    FTimer: TTimer;
+    FToolbar, FSidebar, FChartPanel: TPanel;
+    FDevice, FWindow: TComboBox;
+    FRefresh, FConnect, FDisconnect: TButton;
+    FStatus, FCounts: TStaticText;
+    FVLabel, FCLabel, FPLabel: TLabel;
+    FVoltage, FCurrent, FPower: TLabel;
+    FChart: TPaintBox;
+    FBuffer: TBitmap;
+    FVoltageSmall, FPowerSmall, FCurrentLarge: Boolean;
+    procedure RefreshClick(Sender: TObject);
+    procedure ConnectClick(Sender: TObject);
+    procedure DisconnectClick(Sender: TObject);
+    procedure Tick(Sender: TObject);
+    procedure PaintChart(Sender: TObject);
+    procedure ResizeWindow(Sender: TObject);
+    procedure Closing(Sender: TObject; var Action: TCloseAction);
+    function ShowValue(Value: Double; Kind: Integer): string;
+    function WindowSeconds: Integer;
+  public
+    constructor Create(AOwner: TComponent); override;
+    destructor Destroy; override;
+  end;
+
+var MainWindow: TMainWindow;
+
+implementation
+
+constructor TSampleStore.Create;
+begin
+  inherited Create;
+  Lock := TCriticalSection.Create;
+  Status := 'Waiting for device';
+end;
+
+destructor TSampleStore.Destroy;
+begin
+  Lock.Free;
+  inherited Destroy;
+end;
+
+procedure TSampleStore.Reset(const DeviceID: string);
+begin
+  Lock.Enter;
+  try
+    Head := 0; Count := 0;
+    Voltage := 0; Current := 0; Power := 0;
+    Packets := 0; Missing := 0; Duplicate := 0; Reverse := 0;
+    Status := 'Connecting ' + DeviceID;
+    Running := True;
+  finally Lock.Leave; end;
+end;
+
+procedure TSampleStore.Add(const Item: TBucket);
+begin
+  Items[Head] := Item;
+  Head := (Head + 1) mod 6200;
+  if Count < 6200 then Inc(Count);
+end;
+
+constructor TSamplerThread.Create(Store: TSampleStore; const DeviceID: string);
+begin
+  inherited Create(True);
+  FreeOnTerminate := False;
+  FStore := Store;
+  FDeviceID := DeviceID;
+  Resume;
+end;
+
+procedure TSamplerThread.Execute;
+var Device: TCCDevice; Frame: TCCSampleFrame; Buckets: array[0..7] of TBucket;
+    HasPrevious: Boolean; Previous, Delta, Gap, Offset: Cardinal;
+    SampleOffset: Int64; I, B, N: Integer;
+    V, C, P, VSum, CSum, PSum: Double;
+begin
+  Device := TCCDevice.Create;
+  HasPrevious := False; Previous := 0; SampleOffset := 0;
+  try
+    try
+      Device.Open(FDeviceID);
+      FStore.Lock.Enter;
+      try FStore.Status := 'Sampling ' + FDeviceID;
+      finally FStore.Lock.Leave; end;
+      while not Terminated do
+      begin
+        if not Device.ReadNext(Frame) then Continue;
+        Gap := 0;
+        if HasPrevious then
+        begin
+          Delta := Frame.PacketID - Previous;
+          if Delta = 0 then
+          begin
+            FStore.Lock.Enter;
+            try Inc(FStore.Duplicate); finally FStore.Lock.Leave; end;
+          end else if Delta < $80000000 then Gap := Delta - 1
+          else begin
+            FStore.Lock.Enter;
+            try Inc(FStore.Reverse); finally FStore.Lock.Leave; end;
+          end;
+        end;
+        Previous := Frame.PacketID; HasPrevious := True;
+        Offset := Gap;
+        if Offset > 1000 then Offset := 1000;
+        SampleOffset := SampleOffset + Int64(Offset) * CCPointCount;
+        VSum := 0; CSum := 0; PSum := 0;
+        for B := 0 to 7 do
+        begin
+          Buckets[B].Time := (SampleOffset + B * 100 + 50) / 10000.0;
+          Buckets[B].Voltage := 0; Buckets[B].Current := 0;
+          Buckets[B].VoltageMin := 1.0E30; Buckets[B].CurrentMin := 1.0E30;
+          Buckets[B].VoltageMax := -1.0E30; Buckets[B].CurrentMax := -1.0E30;
+          for N := 0 to 99 do
+          begin
+            I := B * 100 + N;
+            V := Frame.Voltage[I]; C := Frame.Current[I]; P := V * C;
+            VSum := VSum + V; CSum := CSum + C; PSum := PSum + P;
+            Buckets[B].Voltage := Buckets[B].Voltage + V;
+            Buckets[B].Current := Buckets[B].Current + C;
+            Buckets[B].VoltageMin := Min(Buckets[B].VoltageMin, V);
+            Buckets[B].VoltageMax := Max(Buckets[B].VoltageMax, V);
+            Buckets[B].CurrentMin := Min(Buckets[B].CurrentMin, C);
+            Buckets[B].CurrentMax := Max(Buckets[B].CurrentMax, C);
+          end;
+          Buckets[B].Voltage := Buckets[B].Voltage / 100;
+          Buckets[B].Current := Buckets[B].Current / 100;
+        end;
+        Inc(SampleOffset, CCPointCount);
+        FStore.Lock.Enter;
+        try
+          for B := 0 to 7 do FStore.Add(Buckets[B]);
+          FStore.Voltage := VSum / CCPointCount;
+          FStore.Current := CSum / CCPointCount;
+          FStore.Power := PSum / CCPointCount;
+          Inc(FStore.Packets);
+          Inc(FStore.Missing, Gap);
+        finally FStore.Lock.Leave; end;
+      end;
+    except
+      on E: Exception do
+      begin
+        FStore.Lock.Enter;
+        try FStore.Status := 'Error: ' + E.Message;
+        finally FStore.Lock.Leave; end;
+      end;
+    end;
+  finally
+    Device.Free;
+    FStore.Lock.Enter;
+    try
+      FStore.Running := False;
+      if Copy(FStore.Status, 1, 8) = 'Sampling' then
+        FStore.Status := 'Disconnected ' + FDeviceID;
+    finally FStore.Lock.Leave; end;
+  end;
+end;
+
+function MakeLabel(Parent: TWinControl; const Caption: string; X, Y: Integer;
+  Size: Integer; Color: TColor): TLabel;
+begin
+  Result := TLabel.Create(Parent);
+  Result.Parent := Parent;
+  Result.Left := X; Result.Top := Y;
+  Result.Caption := Caption;
+  Result.Font.Name := 'Segoe UI';
+  Result.Font.Size := Size;
+  Result.Font.Color := Color;
+end;
+
+constructor TMainWindow.Create(AOwner: TComponent);
+begin
+  inherited CreateNew(AOwner);
+  Caption := 'IoT Power CC - Delphi 7 direct WinUSB';
+  Width := 1150; Height := 720;
+  Position := poScreenCenter;
+  Color := $00F7F4F0;
+  Font.Name := 'Segoe UI'; Font.Size := 10;
+  DoubleBuffered := True;
+  FStore := TSampleStore.Create;
+
+  FToolbar := TPanel.Create(Self); FToolbar.Parent := Self;
+  FToolbar.Align := alTop; FToolbar.Height := 72;
+  FToolbar.BevelOuter := bvNone; FToolbar.Color := $00F6EDE2;
+  MakeLabel(FToolbar, 'IoT Power CC   /   Delphi 7', 16, 10, 15, $00604420);
+  MakeLabel(FToolbar, 'Device', 16, 47, 9, clBlack);
+  FDevice := TComboBox.Create(Self); FDevice.Parent := FToolbar;
+  FDevice.Style := csDropDownList; FDevice.SetBounds(70, 42, 180, 23);
+  FRefresh := TButton.Create(Self); FRefresh.Parent := FToolbar;
+  FRefresh.Caption := 'Refresh'; FRefresh.SetBounds(260, 41, 78, 25);
+  FRefresh.OnClick := RefreshClick;
+  FConnect := TButton.Create(Self); FConnect.Parent := FToolbar;
+  FConnect.Caption := 'Connect'; FConnect.SetBounds(346, 41, 86, 25);
+  FConnect.OnClick := ConnectClick;
+  FDisconnect := TButton.Create(Self); FDisconnect.Parent := FToolbar;
+  FDisconnect.Caption := 'Disconnect'; FDisconnect.SetBounds(440, 41, 92, 25);
+  FDisconnect.OnClick := DisconnectClick;
+  MakeLabel(FToolbar, 'Window', 553, 47, 9, clBlack);
+  FWindow := TComboBox.Create(Self); FWindow.Parent := FToolbar;
+  FWindow.Style := csDropDownList; FWindow.SetBounds(609, 42, 91, 23);
+  FWindow.Items.Add('10 s'); FWindow.Items.Add('30 s'); FWindow.Items.Add('60 s');
+  FWindow.ItemIndex := 2;
+
+  FSidebar := TPanel.Create(Self); FSidebar.Parent := Self;
+  FSidebar.Align := alLeft; FSidebar.Width := 248;
+  FSidebar.BevelOuter := bvNone; FSidebar.Color := clWhite;
+  FVLabel := MakeLabel(FSidebar, 'Voltage / packet mean', 16, 25, 10, clGray);
+  FVoltage := MakeLabel(FSidebar, '-- V', 16, 53, 22, $00B47309);
+  FCLabel := MakeLabel(FSidebar, 'Current / packet mean', 16, 130, 10, clGray);
+  FCurrent := MakeLabel(FSidebar, '-- mA', 16, 158, 22, $006C9400);
+  FPLabel := MakeLabel(FSidebar, 'Power / sample mean', 16, 235, 10, clGray);
+  FPower := MakeLabel(FSidebar, '-- W', 16, 263, 22, $000C79B2);
+  MakeLabel(FSidebar, 'Power is not plotted.', 16, 348, 9, clGray);
+  MakeLabel(FSidebar, 'No vendor DLL. Status query only.', 16, 374, 9, clGray);
+
+  FChartPanel := TPanel.Create(Self); FChartPanel.Parent := Self;
+  FChartPanel.Align := alClient; FChartPanel.BevelOuter := bvNone;
+  FChartPanel.Color := clWhite;
+  FStatus := TStaticText.Create(Self); FStatus.Parent := FChartPanel;
+  FStatus.SetBounds(18, 12, 620, 21);
+  FStatus.Font.Name := 'Segoe UI'; FStatus.Font.Size := 10;
+  FStatus.Font.Color := $005D7330;
+  FStatus.Caption := 'Waiting for device';
+  FCounts := TStaticText.Create(Self); FCounts.Parent := FChartPanel;
+  FCounts.SetBounds(18, 36, 620, 19);
+  FCounts.Font.Name := 'Segoe UI'; FCounts.Font.Size := 9;
+  FCounts.Font.Color := clGray;
+  FCounts.Caption := 'Packets 0 / Missing 0 / Duplicate 0 / Reverse 0';
+  FChart := TPaintBox.Create(Self); FChart.Parent := FChartPanel;
+  FChart.SetBounds(10, 62, FChartPanel.Width - 20, FChartPanel.Height - 72);
+  FChart.OnPaint := PaintChart;
+  FBuffer := TBitmap.Create;
+  FBuffer.PixelFormat := pf24bit;
+
+  FTimer := TTimer.Create(Self); FTimer.Interval := 100;
+  FTimer.OnTimer := Tick; FTimer.Enabled := True;
+  OnResize := ResizeWindow;
+  OnClose := Closing;
+  RefreshClick(nil);
+end;
+
+destructor TMainWindow.Destroy;
+begin
+  FTimer.Enabled := False;
+  if FWorker <> nil then
+  begin FWorker.Terminate; FWorker.WaitFor; FreeAndNil(FWorker); end;
+  FBuffer.Free;
+  FStore.Free;
+  inherited Destroy;
+end;
+
+procedure TMainWindow.Closing(Sender: TObject; var Action: TCloseAction);
+begin
+  if FWorker <> nil then FWorker.Terminate;
+end;
+
+procedure TMainWindow.ResizeWindow(Sender: TObject);
+begin
+  if FChart <> nil then
+    FChart.SetBounds(10, 62, Max(100, FChartPanel.ClientWidth - 20),
+      Max(100, FChartPanel.ClientHeight - 72));
+end;
+
+function TMainWindow.WindowSeconds: Integer;
+begin
+  case FWindow.ItemIndex of
+    0: Result := 10;
+    1: Result := 30;
+  else Result := 60;
+  end;
+end;
+
+procedure TMainWindow.RefreshClick(Sender: TObject);
+var Paths: TStringList; I: Integer; ID, Old: string;
+begin
+  Old := FDevice.Text;
+  FDevice.Items.Clear;
+  try
+    Paths := TCCDevice.Paths;
+    try
+      for I := 0 to Paths.Count - 1 do
+      begin
+        ID := TCCDevice.DeviceID(Paths[I]);
+        if FDevice.Items.IndexOf(ID) < 0 then FDevice.Items.Add(ID);
+      end;
+    finally Paths.Free; end;
+    FDevice.ItemIndex := FDevice.Items.IndexOf(Old);
+    if (FDevice.ItemIndex < 0) and (FDevice.Items.Count > 0) then
+      FDevice.ItemIndex := 0;
+    if FDevice.Items.Count = 0 then FStatus.Caption := 'No CC device found';
+  except
+    on E: Exception do FStatus.Caption := 'Enumeration error: ' + E.Message;
+  end;
+end;
+
+procedure TMainWindow.ConnectClick(Sender: TObject);
+begin
+  if (FWorker <> nil) or (FDevice.ItemIndex < 0) then Exit;
+  FStore.Reset(FDevice.Text);
+  FWorker := TSamplerThread.Create(FStore, FDevice.Text);
+end;
+
+procedure TMainWindow.DisconnectClick(Sender: TObject);
+begin
+  if FWorker <> nil then FWorker.Terminate;
+end;
+
+function TMainWindow.ShowValue(Value: Double; Kind: Integer): string;
+var UnitName: string; Display: Double;
+begin
+  Display := Value;
+  case Kind of
+    0: begin
+      if not FVoltageSmall and (Abs(Value) < 0.98) then FVoltageSmall := True;
+      if FVoltageSmall and (Abs(Value) >= 1.2) then FVoltageSmall := False;
+      UnitName := 'V';
+      if FVoltageSmall then begin Display := Value * 1000; UnitName := 'mV'; end;
+    end;
+    1: begin
+      if not FCurrentLarge and (Abs(Value) >= 1.2) then FCurrentLarge := True;
+      if FCurrentLarge and (Abs(Value) < 0.98) then FCurrentLarge := False;
+      UnitName := 'A';
+      if not FCurrentLarge then begin Display := Value * 1000; UnitName := 'mA'; end;
+    end;
+  else
+    begin
+      if not FPowerSmall and (Abs(Value) < 0.98) then FPowerSmall := True;
+      if FPowerSmall and (Abs(Value) >= 1.2) then FPowerSmall := False;
+      UnitName := 'W';
+      if FPowerSmall then begin Display := Value * 1000; UnitName := 'mW'; end;
+    end;
+  end;
+  if Abs(Display) >= 100 then Result := FormatFloat('0.00', Display)
+  else Result := FormatFloat('0.0000', Display);
+  Result := Result + ' ' + UnitName;
+end;
+
+procedure TMainWindow.Tick(Sender: TObject);
+var Status: string; V, C, P: Double; Packets, Missing,
+    Duplicate, Reverse: Cardinal; Running: Boolean;
+begin
+  if (FWorker <> nil) and
+    (WaitForSingleObject(FWorker.Handle, 0) = WAIT_OBJECT_0) then
+    FreeAndNil(FWorker);
+  FStore.Lock.Enter;
+  try
+    Status := FStore.Status;
+    V := FStore.Voltage; C := FStore.Current; P := FStore.Power;
+    Packets := FStore.Packets; Missing := FStore.Missing;
+    Duplicate := FStore.Duplicate; Reverse := FStore.Reverse;
+    Running := FStore.Running;
+  finally FStore.Lock.Leave; end;
+  FStatus.Caption := Status;
+  FCounts.Caption := Format('Packets %d / Missing %d / Duplicate %d / Reverse %d',
+    [Packets, Missing, Duplicate, Reverse]);
+  if Packets > 0 then
+  begin
+    FVoltage.Caption := ShowValue(V, 0);
+    FCurrent.Caption := ShowValue(C, 1);
+    FPower.Caption := ShowValue(P, 2);
+  end else begin
+    FVoltage.Caption := '-- V'; FCurrent.Caption := '-- mA'; FPower.Caption := '-- W';
+  end;
+  FConnect.Enabled := (FWorker = nil) and (FDevice.ItemIndex >= 0);
+  FDisconnect.Enabled := Running;
+  FChart.Invalidate;
+end;
+
+procedure TMainWindow.PaintChart(Sender: TObject);
+type TColumn = record
+  Count: Integer;
+  Voltage, Current, VoltageMin, VoltageMax, CurrentMin, CurrentMax: Double;
+end;
+var Bitmap: TBitmap; Canvas: TCanvas; Data: array of TBucket;
+    Columns: array of TColumn;
+    I, Index, First, Count, W, H, LeftEdge, RightEdge, TopEdge,
+    BottomEdge, X, LastX, Y, LastY, J: Integer;
+    VMin, VMax, CMin, CMax, Span, StartTime, EndTime, Scale,
+    VScale: Double;
+    ChartHasData: Boolean;
+  function XPos(T: Double): Integer;
+  begin Result := LeftEdge + Round((T - StartTime) / WindowSeconds *
+    (RightEdge - LeftEdge)); end;
+  function VPos(V: Double): Integer;
+  begin Result := BottomEdge - Round((V - VMin) / (VMax - VMin) *
+    (BottomEdge - TopEdge)); end;
+  function CPos(C: Double): Integer;
+  begin Result := BottomEdge - Round((C - CMin) / (CMax - CMin) *
+    (BottomEdge - TopEdge)); end;
+begin
+  FStore.Lock.Enter;
+  try
+    Count := FStore.Count;
+    SetLength(Data, Count);
+    First := (FStore.Head - Count + 6200) mod 6200;
+    for I := 0 to Count - 1 do
+      Data[I] := FStore.Items[(First + I) mod 6200];
+  finally FStore.Lock.Leave; end;
+  W := FChart.Width; H := FChart.Height;
+  if (W < 180) or (H < 120) then Exit;
+  Bitmap := FBuffer;
+    if (Bitmap.Width <> W) or (Bitmap.Height <> H) then
+    begin Bitmap.Width := W; Bitmap.Height := H; end;
+    Canvas := Bitmap.Canvas;
+    Canvas.Brush.Color := clWhite; Canvas.FillRect(Rect(0, 0, W, H));
+    LeftEdge := 65; RightEdge := W - 62; TopEdge := 22; BottomEdge := H - 34;
+    Canvas.Brush.Color := $00FCFAF7;
+    Canvas.FillRect(Rect(LeftEdge, TopEdge, RightEdge, BottomEdge));
+    EndTime := 0;
+    if Count > 0 then EndTime := Data[Count - 1].Time;
+    StartTime := EndTime - WindowSeconds;
+    ChartHasData := False;
+    VMin := 1.0E30; CMin := 1.0E30;
+    VMax := -1.0E30; CMax := -1.0E30;
+    for I := 0 to Count - 1 do
+      if Data[I].Time >= StartTime then
+      begin
+        ChartHasData := True;
+        VMin := Min(VMin, Data[I].VoltageMin);
+        VMax := Max(VMax, Data[I].VoltageMax);
+        CMin := Min(CMin, Data[I].CurrentMin);
+        CMax := Max(CMax, Data[I].CurrentMax);
+      end;
+    if not ChartHasData then
+    begin VMin := 0; VMax := 5.5; CMin := 0; CMax := 1; end;
+    Span := VMax - VMin;
+    if Span < 0.01 then Span := Max(0.1, Abs(VMin) * 0.1);
+    VMin := VMin - Span * 0.08; VMax := VMax + Span * 0.08;
+    Span := CMax - CMin;
+    if Span < 0.001 then Span := Max(0.01, Abs(CMin) * 0.1);
+    CMin := CMin - Span * 0.08; CMax := CMax + Span * 0.08;
+    Canvas.Font.Name := 'Segoe UI'; Canvas.Font.Size := 9;
+    Canvas.Font.Color := clGray; Canvas.Pen.Color := $00E8E1DA;
+    Scale := 1000;
+    if FCurrentLarge then Scale := 1;
+    VScale := 1;
+    if FVoltageSmall then VScale := 1000;
+    for J := 0 to 5 do
+    begin
+      Y := TopEdge + Round((BottomEdge - TopEdge) * J / 5);
+      Canvas.MoveTo(LeftEdge, Y); Canvas.LineTo(RightEdge, Y);
+      Canvas.TextOut(2, Y - 7, FormatFloat('0.00',
+        (CMax - (CMax - CMin) * J / 5) * Scale));
+      Canvas.TextOut(RightEdge + 5, Y - 7, FormatFloat('0.00',
+        (VMax - (VMax - VMin) * J / 5) * VScale));
+      X := LeftEdge + Round((RightEdge - LeftEdge) * J / 5);
+      Canvas.MoveTo(X, TopEdge); Canvas.LineTo(X, BottomEdge);
+      Canvas.TextOut(X - 10, BottomEdge + 8, FormatFloat('0.0',
+        StartTime + WindowSeconds * J / 5) + 's');
+    end;
+    if FCurrentLarge then Canvas.TextOut(LeftEdge, 2, 'Current (A)')
+    else Canvas.TextOut(LeftEdge, 2, 'Current (mA)');
+    if FVoltageSmall then Canvas.TextOut(RightEdge - 66, 2, 'Voltage (mV)')
+    else Canvas.TextOut(RightEdge - 52, 2, 'Voltage (V)');
+    if ChartHasData then
+    begin
+      // Aggregate all buckets in each pixel column, retaining peak ranges.
+      SetLength(Columns, RightEdge - LeftEdge + 1);
+      for I := 0 to Count - 1 do
+        if Data[I].Time >= StartTime then
+        begin
+          X := XPos(Data[I].Time);
+          if (X < LeftEdge) or (X > RightEdge) then Continue;
+          Index := X - LeftEdge;
+          if Columns[Index].Count = 0 then
+          begin
+            Columns[Index].VoltageMin := Data[I].VoltageMin;
+            Columns[Index].VoltageMax := Data[I].VoltageMax;
+            Columns[Index].CurrentMin := Data[I].CurrentMin;
+            Columns[Index].CurrentMax := Data[I].CurrentMax;
+          end else begin
+            Columns[Index].VoltageMin := Min(Columns[Index].VoltageMin, Data[I].VoltageMin);
+            Columns[Index].VoltageMax := Max(Columns[Index].VoltageMax, Data[I].VoltageMax);
+            Columns[Index].CurrentMin := Min(Columns[Index].CurrentMin, Data[I].CurrentMin);
+            Columns[Index].CurrentMax := Max(Columns[Index].CurrentMax, Data[I].CurrentMax);
+          end;
+          Inc(Columns[Index].Count);
+          Columns[Index].Voltage := Columns[Index].Voltage + Data[I].Voltage;
+          Columns[Index].Current := Columns[Index].Current + Data[I].Current;
+        end;
+      Canvas.Pen.Color := $00CF8A36;
+      for Index := 0 to High(Columns) do
+        if Columns[Index].Count > 0 then
+        begin
+          X := LeftEdge + Index;
+          Canvas.MoveTo(X, CPos(Columns[Index].CurrentMin));
+          Canvas.LineTo(X, CPos(Columns[Index].CurrentMax));
+        end;
+      Canvas.Pen.Color := $00A96B15; LastX := -1; LastY := 0;
+      for Index := 0 to High(Columns) do
+        if Columns[Index].Count > 0 then
+        begin
+          X := LeftEdge + Index;
+          Y := CPos(Columns[Index].Current / Columns[Index].Count);
+          if LastX >= 0 then begin Canvas.MoveTo(LastX, LastY); Canvas.LineTo(X, Y); end;
+          LastX := X; LastY := Y;
+        end;
+      Canvas.Pen.Color := $008C45E3; LastX := -1; LastY := 0;
+      for Index := 0 to High(Columns) do
+        if Columns[Index].Count > 0 then
+        begin
+          X := LeftEdge + Index;
+          Y := VPos(Columns[Index].Voltage / Columns[Index].Count);
+          if LastX >= 0 then begin Canvas.MoveTo(LastX, LastY); Canvas.LineTo(X, Y); end;
+          LastX := X; LastY := Y;
+        end;
+    end;
+    FChart.Canvas.Draw(0, 0, Bitmap);
+end;
+
+end.
