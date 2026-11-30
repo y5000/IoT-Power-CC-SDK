@@ -27,7 +27,7 @@
 这个文件里的功能代码均处于 `--[[ ... --]]` 注释块，原样运行不会执行下面的命令。
 
 1. **旋律/提示音。**注释称 CC 固件 1.1.1 以上支持。示例以 `0xFF` 作为数据首项，把音符索引和至多 7 单位的时长编码进后续字节，较长时长分段，再调用 `CS.IOT_Power.LuaApi.Other(data,#data)`。这说明原厂脚本预留了向设备发送自定义数据的入口；音符表、时间单位、设备端解析、是否实际播放均未验证，也不能仅凭 Lua 方法名确定底层 USB 指令号。
-2. **电脑资源信息。**注释称 CC 固件 1.0.8 以上支持。示例调用 `CS.IOT_Power.Models.Uart.iot_uart_send_monitor_data(cpu,ram,gpu,year,month,day,hour,minute)`，传 CPU、内存、GPU 百分比及年月日时分。[原厂 DLL 与 ResourceMonitor 的交叉分析](CC-Host-Monitor-Display.md)确认两者主机侧 `0xF0` 包格式一致；屏幕是否显示及是否有回执仍未实测。当前客户端没有实现发送电脑资源信息。
+2. **电脑资源信息。**注释称 CC 固件 1.0.8 以上支持。示例调用 `CS.IOT_Power.Models.Uart.iot_uart_send_monitor_data(cpu,ram,gpu,year,month,day,hour,minute)`，传 CPU、内存、GPU 百分比及年月日时分。[原厂 DLL 与 ResourceMonitor 的交叉分析及独立显示探针](CC-Host-Monitor-Display.md)确认两者主机侧 `0xF0` 包格式一致；用户现场看到资源数值，但未逐项核对，也没有看到放在保留区的 `TEST`。当前正式客户端没有实现发送电脑资源信息。
 
 本机先前确认的固件版本为 1.3.0，高于脚本注释所写的两个最低版本；版本关系本身不等于实机功能验收。
 
@@ -38,7 +38,7 @@
 | 自动设定输出并扫描 I–V 曲线 | 二极管脚本直接调用通用 `apiSetDevice`、`apiGetCV`、`apiPlot` | 尚无自动扫描或曲线导出；CC 对通用设定的支持未验证 |
 | 按能量消耗模拟电池电压 | 电池脚本使用 `apiGetPower` 的正差值和电压表 | 尚无能量积分/电池模拟；原厂累计量单位仍需核对 |
 | 向 CC 发送旋律数据 | 仅注释示例调用 `LuaApi.Other` | 无实现、无实机验证；底层编码待查 |
-| 显示电脑 CPU/内存/GPU 与时间 | 原厂注释示例给出 `iot_uart_send_monitor_data` 参数；第三方项目另有 `0xF0` 帧 | 无发送实现、无本机设备显示验收 |
+| 显示电脑 CPU/内存/GPU 与时间 | 原厂注释示例给出 `iot_uart_send_monitor_data` 参数；第三方项目另有 `0xF0` 帧 | 正式客户端尚无发送实现；独立探针已由用户观察到资源数值显示，具体数值未逐项验收 |
 | 直接 WinUSB 采样与 PD/PPS | 这三个脚本不是该功能的证据 | 已有独立的 [采样](CC-Direct-WinUSB.md)与 [PD/PPS](CC-Direct-PPS.md)实测记录，不受本次静态发现影响 |
 
 若继续研究，先只读核对 `LuaApi.SetDevice` 对 CC 的设备类型分支、`GetPower` 累加及复位逻辑、`Other` 的底层打包方式。之后若要实机测试，需单独设计有量程限制、输出状态记录、异常关闭和人工恢复路径的实验；不能直接运行这两段会改变输出的示例。
