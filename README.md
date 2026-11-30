@@ -82,7 +82,7 @@ python app.py
 - [直接 WinUSB PPS 与 PD 开关实测](references/CC-Direct-PPS.md)：PPS 查询、调压、越界请求，以及 C++ 不加载 DLL 的空载 PD 关闭/开启/恢复测试。
 - [原厂 CC 校准脚本与写入协议研究](references/CC-Calibration-Research.md)：八点校准流程、`apiSetError` 调用链、静态定位的 `0x09` 写入帧，以及尚未实机验证的持久化与恢复边界。
 - [原厂 Lua 脚本的其它能力](references/CC-Original-Lua-Scripts.md)：二极管自动扫描、电池模拟、旋律和电脑资源显示的源码证据、现有功能差额及实测边界。
-- [CC 显示电脑资源信息的 `0xF0` 协议交叉研究](references/CC-Host-Monitor-Display.md)：原厂 DLL 与 ResourceMonitor 的 64 字节包；独立 WinUSB 探针使屏幕显示资源数值，ASCII `TEST` 未显示。
+- [CC 显示电脑资源信息的 `0xF0` 协议交叉研究](references/CC-Host-Monitor-Display.md)：原厂 DLL 与 ResourceMonitor 的 64 字节包；独立 WinUSB 探针使屏幕显示 CPU 10 / RAM 20 / GPU 30，ASCII `TEST` 未显示；断开 USB 后资源页保留，短按机身翻页键已恢复测量页。
 - [后续待办](TODO.md)：尚需复测和核实的项目。
 
 ## Git 与分发边界
