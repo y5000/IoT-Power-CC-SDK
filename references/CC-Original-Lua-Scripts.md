@@ -27,7 +27,7 @@
 这个文件里的功能代码均处于 `--[[ ... --]]` 注释块，原样运行不会执行下面的命令。
 
 1. **旋律/提示音。**注释称 CC 固件 1.1.1 以上支持。示例以 `0xFF` 作为数据首项，把音符索引和至多 7 单位的时长编码进后续字节，较长时长分段，再调用 `CS.IOT_Power.LuaApi.Other(data,#data)`。这说明原厂脚本预留了向设备发送自定义数据的入口；音符表、时间单位、设备端解析、是否实际播放均未验证，也不能仅凭 Lua 方法名确定底层 USB 指令号。
-2. **电脑资源信息。**注释称 CC 固件 1.0.8 以上支持。示例调用 `CS.IOT_Power.Models.Uart.iot_uart_send_monitor_data(cpu,ram,gpu,year,month,day,hour,minute)`，传 CPU、内存、GPU 百分比及年月日时分。它与此前第三方 [ResourceMonitor 的 `0xF0` 发送帧](ResourceMonitor-USB-Protocol.md)在用途和字段顺序上吻合，提供了**原厂随包脚本的独立线索**。但这个 Lua 文件没有构造 USB 帧，也没有实测回执；尚不能把第三方帧全部字段当作原厂设备已验证协议。当前客户端没有实现发送电脑资源信息。
+2. **电脑资源信息。**注释称 CC 固件 1.0.8 以上支持。示例调用 `CS.IOT_Power.Models.Uart.iot_uart_send_monitor_data(cpu,ram,gpu,year,month,day,hour,minute)`，传 CPU、内存、GPU 百分比及年月日时分。[原厂 DLL 与 ResourceMonitor 的交叉分析](CC-Host-Monitor-Display.md)确认两者主机侧 `0xF0` 包格式一致；屏幕是否显示及是否有回执仍未实测。当前客户端没有实现发送电脑资源信息。
 
 本机先前确认的固件版本为 1.3.0，高于脚本注释所写的两个最低版本；版本关系本身不等于实机功能验收。
 

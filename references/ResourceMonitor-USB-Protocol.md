@@ -4,6 +4,8 @@
 
 后续独立开展的本机直接 WinUSB 实验见 [CC 采样协议与 C++ 实现](CC-Direct-WinUSB.md)；该结果不来自 ResourceMonitor 的采样代码。
 
+2026-11-30 补充：对原厂 3.0.0.0 DLL 导出 `iot_uart_send_monitor_data` 的静态反汇编确认，它构造的 `0xF0` 64 字节主机发送包与本页第三方代码一致。对照见 [CC 显示电脑资源信息的交叉研究](CC-Host-Monitor-Display.md)。这仍未验证 CC 屏幕实际显示或专门回执。
+
 ## 来源与许可
 
 - 项目：[PandaAdap/iot-power-cc-ResourceMonitor](https://github.com/PandaAdap/iot-power-cc-ResourceMonitor)，本次阅读固定在提交 [`f200391553a9d524666c9fb40f9f31603a956ad1`](https://github.com/PandaAdap/iot-power-cc-ResourceMonitor/tree/f200391553a9d524666c9fb40f9f31603a956ad1)。其 README 描述的用途是把 IoT Power CC 用作电脑资源仪表。
@@ -44,8 +46,8 @@
 | --- | --- | --- |
 | 设备连接 | 本机已枚举、打开并初始化；已确认设备类别 `4` | 源码实现设备路径筛选、`CreateFile` 与 `WinUsb_Initialize`；本机未运行该程序 |
 | 电压、电流采样 | 已从约 5.1 V 的输入状态读到每包各 800 点；10 秒 126 包、估算 10,072.1 点/秒；60 秒 751 包、估算 10,013.2 点/秒，收到的包 ID 缺号、重复、倒序及断连均为 0 | 无完整 10 kHz 采样接收、解析或数值换算实现；只保存 Bulk IN 端点 ID |
-| 主机到设备的数据 | 当前 Python 首版只做被动采样；未发送本页 `F0` 包 | 源码构造电脑 CPU/内存/GPU 与日期时间的 64 字节 OUT 包并调用 `WinUsb_WritePipe` |
-| 实测边界 | DLL 路径、SHA256、版本差异和 LuatPower 限制见 [README](../README.md) 与 [接口文档](../docs/接口与兼容性.md) | 本页只完成静态源码阅读，不可据此替换 DLL 或推出两者协议兼容 |
+| 主机到设备的数据 | 原厂 DLL 已静态确认构造同格式的 `F0` 包；本项目五种直接 WinUSB 客户端尚未发送该包 | 源码构造电脑 CPU/内存/GPU 与日期时间的 64 字节 OUT 包并调用 `WinUsb_WritePipe` |
+| 实测边界 | DLL 路径、SHA256、版本差异和 LuatPower 限制见 [README](../README.md) 与 [接口文档](../docs/接口与兼容性.md)；设备屏幕回显未实测 | 本页只完成静态源码阅读，不能据此认定 CC 已显示数据 |
 
 10 秒试验没有逐包核对全部包 ID，不能称其已证明“全程无缺包”；60 秒的零缺号仅针对收到的包 ID 序列，详见[实验记录](../docs/实验记录.md)。
 
