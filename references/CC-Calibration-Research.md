@@ -38,8 +38,6 @@
 
 ## 脚本显示的其他能力
 
-- 客户端 Lua 还公开 `apiSetDevice`、`apiGetDevice`、`apiGetCV`、`apiGetPower`、绘图与保存接口。自带的电池模拟脚本以 `apiGetPower()` 的差值累计能量并周期性改变输出电压；二极管脚本自动扫描输出、读取电压电流并生成伏安图。这里确认的是**原厂脚本的调用方式**，未实测 CC 执行效果。
-- `cc_others.lua` 内的注释示例声称固件 1.1.1+ 可通过 `LuaApi.Other` 播放旋律，1.0.8+ 可发送电脑资源监控数据。两段均被注释，不能算当前设备实测；它们提示 `iot_uart_send_other` 与 `iot_uart_send_monitor_data` 还有待研究。
-- `apiGetPower()` 的原厂 IL 返回静态 `totalPower / 3600`，电池脚本把结果当 mWh；`totalPower` 的累加单位和重置条件尚未核实，不能直接作为独立计量认证。
+二极管、电池模拟和 `cc_others.lua` 的逐项分析见[原厂 Lua 脚本的其它能力](CC-Original-Lua-Scripts.md)。它们只构成原厂随包源码的静态证据；没有在本项目中实机运行，也不改变上述校准写入的验证边界。
 
 以上新发现是原厂软件/二进制的**静态证据**，没有通过本项目客户端完成校准写入验收。
